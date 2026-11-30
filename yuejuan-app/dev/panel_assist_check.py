@@ -76,7 +76,7 @@ class Page(http.server.BaseHTTPRequestHandler):
 
 
 def dump_dom(url, profile):
-    cmd = [EDGE, '--headless=new', '--disable-gpu', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+    cmd = [EDGE, '--headless=new', '--disable-gpu', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-sync',
            '--disable-extensions', '--virtual-time-budget=9000', '--dump-dom', url]
     r = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
     return r.stdout.decode('utf-8', 'replace')

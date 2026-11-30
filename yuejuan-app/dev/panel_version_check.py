@@ -71,7 +71,7 @@ class Page(http.server.BaseHTTPRequestHandler):
 def dump_dom(url):
     prof = tempfile.mkdtemp(prefix='yj_pv_')
     try:
-        cmd = [EDGE, '--headless=new', '--disable-gpu', '--user-data-dir=' + prof, '--no-first-run', '--no-default-browser-check',
+        cmd = [EDGE, '--headless=new', '--disable-gpu', '--user-data-dir=' + prof, '--no-first-run', '--no-default-browser-check', '--disable-sync',
                '--disable-extensions', '--virtual-time-budget=12000', '--dump-dom', url]
         r = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
         return r.stdout.decode('utf-8', 'replace')

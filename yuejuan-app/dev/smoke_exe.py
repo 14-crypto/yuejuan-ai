@@ -93,6 +93,14 @@ def scenario_first_run():
         check('[%s] 窗口截图有内容（不是白板）' % label, not_blank(img))
         check('[%s] 字体、图标字体都加载了' % label, p.js("document.fonts.check('16px \"Segoe Fluent Icons\"') || document.fonts.check('16px \"Segoe MDL2 Assets\"')"))
         check('[%s] 网页里没有 JS 报错' % label, not p.errors, str(p.errors[:3]))
+        ico = os.path.join(APP_SRC, 'app.ico')
+        for what, big, px in (('标题栏', False, winapp.user32.GetSystemMetrics(49)), ('任务栏、Alt+Tab', True, winapp.user32.GetSystemMetrics(11))):
+            got = winapp.window_icon(app.hwnd, big)
+            check('[%s] %s的图标用的是 app.ico 里 %d 像素的那一张（不是拿别的尺寸硬缩的）' % (label, what, px),
+                  winapp.same_picture(got, winapp.ico_image(ico, px)), got and got.size)
+        if not SOURCE:
+            check('[%s] exe 文件的图标和 app.ico 一样（16、32、48、256 像素都对）' % label,
+                  all(winapp.same_picture(winapp.exe_icon(EXE, s), winapp.ico_image(ico, s)) for s in (16, 32, 48, 256)))
     finally:
         ok, asked = app.close()
         check('[%s] 点叉关闭：没有服务在运行，不问、直接退出' % label, ok and not asked, 'exit=%s asked=%s' % (ok, asked))

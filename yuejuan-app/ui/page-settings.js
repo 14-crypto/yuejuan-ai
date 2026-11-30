@@ -75,7 +75,7 @@ export function init(root, ctx) {
 
   // —— 关于 ——
   const b = ctx.boot;
-  inner.append(card(el('div', { class: 'about' }, el('img', { src: 'logo.png', alt: '' }),
+  inner.append(card(el('div', { class: 'about' }, el('img', { src: 'logo.svg', alt: '', draggable: 'false' }),
     el('div', { class: 'grow' }, el('h2', { text: b.title }), el('div', { class: 'ch-s', text: '版本 ' + b.version + (b.built ? '　·　' + b.built + ' 打包' : '') })),
     b.guide ? button('打开使用说明', { kind: 'secondary', icon: 'doc', id: 'guide-btn', onClick: () => openPath('guide') }) : null),
   el('p', { class: 'ch-s', style: { marginTop: '14px' }, text: '在新教育、智学网、阅小二、只有实验的网上阅卷页面里，让 AI 帮你批改指定的题目。配合浏览器扩展使用：装一次，打开阅卷网页就会自动出现 AI 面板。' })));

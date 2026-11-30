@@ -18,6 +18,7 @@ yuejuan-app/
   extcheck.py, hub.py  detects whether the browser extension is installed
   diag.py              diagnostics export
   build.py             packaging script (PyInstaller)
+  make_icon.py         draws the icon and generates the files used by the app, the extension and the README
   local.example.json   example of local build options; copy to local.json (not tracked)
   dev/                 tests
 yuejuan-ext/           browser extension (Manifest V3)

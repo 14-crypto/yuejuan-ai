@@ -16,13 +16,26 @@ from ctypes import wintypes
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdp  # noqa: E402
 
-user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+user32 = ctypes.windll.user32
 TITLE = 'AI 阅卷助手'
 WM_CLOSE = 0x0010
 try:   # 高分屏上量窗口大小才准（不然截图会被裁掉一截）
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
     pass
+
+
+# 画图用的函数用自己的一份，句柄写明是 64 位的（ctypes.windll 里的那份是大家共用的，改了它会影响别处）
+_user, _gdi = ctypes.WinDLL('user32'), ctypes.WinDLL('gdi32')
+_H, _P, _I = ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int
+for _f, _res, _args in ((_user.GetWindowDC, _H, (_H,)), (_user.GetDC, _H, (_H,)), (_user.ReleaseDC, _I, (_H, _H)), (_user.PrintWindow, _I, (_H, _H, _I)),
+                        (_user.FillRect, _I, (_H, _P, _H)), (_user.DrawIconEx, _I, (_H, _I, _I, _H, _I, _I, _I, _H, _I)), (_user.GetIconInfo, _I, (_H, _P)),
+                        (_user.DestroyIcon, _I, (_H,)), (_user.PrivateExtractIconsW, ctypes.c_uint, (ctypes.c_wchar_p, _I, _I, _I, _P, _P, _I, _I)),
+                        (_user.SendMessageTimeoutW, _H, (_H, _I, _H, _H, _I, _I, _P)),
+                        (_gdi.CreateCompatibleDC, _H, (_H,)), (_gdi.CreateCompatibleBitmap, _H, (_H, _I, _I)), (_gdi.CreateSolidBrush, _H, (_I,)),
+                        (_gdi.SelectObject, _H, (_H, _H)), (_gdi.DeleteObject, _I, (_H,)), (_gdi.DeleteDC, _I, (_H,)), (_gdi.GetObjectW, _I, (_H, _I, _P)),
+                        (_gdi.GetDIBits, _I, (_H, _H, _I, _I, _P, _P, _I))):
+    _f.restype, _f.argtypes = _res, _args
 
 
 class BMIH(ctypes.Structure):
@@ -98,28 +111,98 @@ def all_app_windows(title=TITLE):
     return found
 
 
-def grab(hwnd, path=None):
-    """只截这个窗口（PrintWindow + PW_RENDERFULLCONTENT，WebView2 的内容也截得到），返回 PIL 图"""
+def _picture(hdc, w, h, paint):
+    """开一块 w×h 的内存画布，paint(画布) 画上去，返回 PIL 图"""
     from PIL import Image
-    rect = wintypes.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(rect))
-    w, h = rect.right - rect.left, rect.bottom - rect.top
-    hdc = user32.GetWindowDC(hwnd)
-    mdc = gdi32.CreateCompatibleDC(hdc)
-    bmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
-    gdi32.SelectObject(mdc, bmp)
-    user32.PrintWindow(hwnd, mdc, 2)
+    mdc = _gdi.CreateCompatibleDC(hdc)
+    bmp = _gdi.CreateCompatibleBitmap(hdc, w, h)
+    _gdi.SelectObject(mdc, bmp)
+    paint(mdc)
     bi = BMIH()
     bi.biSize, bi.biWidth, bi.biHeight, bi.biPlanes, bi.biBitCount = ctypes.sizeof(BMIH), w, -h, 1, 32
     buf = ctypes.create_string_buffer(w * h * 4)
-    gdi32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
-    img = Image.frombuffer('RGBA', (w, h), buf, 'raw', 'BGRA', 0, 1).convert('RGB')
-    gdi32.DeleteObject(bmp)
-    gdi32.DeleteDC(mdc)
-    user32.ReleaseDC(hwnd, hdc)
+    _gdi.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
+    _gdi.DeleteDC(mdc)
+    _gdi.DeleteObject(bmp)
+    return Image.frombuffer('RGBA', (w, h), buf, 'raw', 'BGRA', 0, 1).convert('RGB')
+
+
+def grab(hwnd, path=None):
+    """只截这个窗口（PrintWindow + PW_RENDERFULLCONTENT，WebView2 的内容也截得到），返回 PIL 图"""
+    rect = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    hdc = _user.GetWindowDC(hwnd)
+    img = _picture(hdc, rect.right - rect.left, rect.bottom - rect.top, lambda mdc: _user.PrintWindow(hwnd, mdc, 2))
+    _user.ReleaseDC(hwnd, hdc)
     if path:
         img.save(path)
     return img
+
+
+# ---------- 图标 ----------
+class ICONINFO(ctypes.Structure):
+    _fields_ = [('fIcon', wintypes.BOOL), ('xHotspot', wintypes.DWORD), ('yHotspot', wintypes.DWORD), ('hbmMask', ctypes.c_void_p), ('hbmColor', ctypes.c_void_p)]
+
+
+class BITMAP(ctypes.Structure):
+    _fields_ = [('bmType', wintypes.LONG), ('bmWidth', wintypes.LONG), ('bmHeight', wintypes.LONG), ('bmWidthBytes', wintypes.LONG),
+                ('bmPlanes', wintypes.WORD), ('bmBitsPixel', wintypes.WORD), ('bmBits', ctypes.c_void_p)]
+
+
+def icon_image(hicon):
+    """一个图标（HICON）画在白底上的样子，按它自己的大小，返回 PIL 图"""
+    ii, bm = ICONINFO(), BITMAP()
+    _user.GetIconInfo(hicon, ctypes.byref(ii))
+    _gdi.GetObjectW(ii.hbmColor, ctypes.sizeof(bm), ctypes.byref(bm))
+    for h in (ii.hbmMask, ii.hbmColor):
+        _gdi.DeleteObject(h)
+    w, h = bm.bmWidth, bm.bmHeight
+    brush = _gdi.CreateSolidBrush(0xFFFFFF)
+
+    def paint(mdc):
+        _user.FillRect(mdc, ctypes.byref(wintypes.RECT(0, 0, w, h)), brush)
+        _user.DrawIconEx(mdc, 0, 0, hicon, w, h, 0, None, 3)
+    hdc = _user.GetDC(None)
+    img = _picture(hdc, w, h, paint)
+    _user.ReleaseDC(None, hdc)
+    _gdi.DeleteObject(brush)
+    return img
+
+
+def window_icon(hwnd, big):
+    """窗口的图标：小的（标题栏）或大的（任务栏、Alt+Tab）；没有就是 None"""
+    res = ctypes.c_size_t(0)
+    _user.SendMessageTimeoutW(hwnd, 0x007F, 1 if big else 0, 0, 2, 5000, ctypes.byref(res))   # WM_GETICON
+    return icon_image(res.value) if res.value else None
+
+
+def exe_icon(path, px):
+    """exe 的图标（资源管理器、任务栏里看到的）里 px×px 的那一张"""
+    h, i = ctypes.c_void_p(0), wintypes.UINT(0)
+    if _user.PrivateExtractIconsW(path, 0, px, px, ctypes.byref(h), ctypes.byref(i), 1, 0) != 1 or not h.value:
+        return None
+    try:
+        return icon_image(h.value)
+    finally:
+        _user.DestroyIcon(h.value)
+
+
+def ico_image(path, px):
+    """ico 文件里 px×px 的那一张，画在白底上"""
+    from PIL import Image
+    with Image.open(path) as f:
+        if (px, px) not in f.ico.sizes():
+            return None
+        im = f.ico.getimage((px, px)).convert('RGBA')
+    white = Image.new('RGBA', im.size, (255, 255, 255, 255))
+    white.alpha_composite(im)
+    return white.convert('RGB')
+
+
+def same_picture(a, b, tolerance=3.0):
+    """两张图是不是同一张：大小一样，平均每个像素差不超过 tolerance（0～255）"""
+    from PIL import ImageChops, ImageStat
+    return a is not None and b is not None and a.size == b.size and max(ImageStat.Stat(ImageChops.difference(a, b)).mean) <= tolerance
 
 
 def window_rect(hwnd):

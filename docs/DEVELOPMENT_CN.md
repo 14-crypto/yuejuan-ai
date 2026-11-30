@@ -16,6 +16,7 @@ yuejuan-app/
   extcheck.py, hub.py  检测浏览器扩展的安装状态
   diag.py              导出诊断信息
   build.py             打包脚本（PyInstaller）
+  make_icon.py         绘制图标，生成软件、扩展和 README 使用的图标文件
   local.example.json   本地打包配置示例，复制为 local.json 后生效，不纳入版本管理
   dev/                 测试
 yuejuan-ext/           浏览器扩展（Manifest V3）

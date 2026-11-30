@@ -769,6 +769,7 @@ def test_settings_race(ui, env):
 # =====================================================================
 def test_first_run(ui, env):
     check('界面起来了：取到 boot、四个页面都建好了', ui.wait("window.yj && yj.boot && document.querySelector('#page-settings .tile') && document.querySelector('#lg-rows')", 15))
+    check('左上角和「关于」里的图标都显示出来了', ui.wait("[...document.querySelectorAll('.brand img, .about img')].filter(i => i.complete && i.naturalWidth > 0).length === 2", 5))
     check('首次使用：自动停在「设置」页', ui.js('location.hash') == '#/settings' and ui.has_class('#nav a[data-page=settings]', 'active'), ui.js('location.hash'))
     check('首次使用：四个网站都没选中', ui.count('#page-settings .tile.selected') == 0 and ui.count('#page-settings .tile') == 4)
     check('首次使用：网站下面有琥珀色提示', ui.has_class('#site-note', 'warn') and '首次使用' in ui.text('#site-note'), ui.text('#site-note'))

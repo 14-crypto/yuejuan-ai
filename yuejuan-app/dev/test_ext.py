@@ -9,6 +9,7 @@ r"""
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,7 @@ def get(port, path):
 
 
 def edge_args(profile, *more):
-    return [EDGE, '--headless=new', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+    return [EDGE, '--headless=new', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-sync',
             '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + EXT_DIR, *more]
 
 
@@ -213,7 +214,7 @@ def test_real_edge():
 
                 def pages(prof, url):
                     pr = subprocess.Popen([EDGE, '--headless=new', '--remote-debugging-port=%d' % port, '--user-data-dir=' + prof,
-                                           '--no-first-run', '--no-default-browser-check', url],
+                                           '--no-first-run', '--no-default-browser-check', '--disable-sync', url],
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     got = []
 
@@ -254,6 +255,14 @@ def test_real_edge():
 
 
 # ============ D. 补文件 ============
+def png_size(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as f:
+        head = f.read(24)
+    return struct.unpack('>II', head[16:24]) if head[1:4] == b'PNG' else None
+
+
 def test_sync():
     base = tempfile.mkdtemp(prefix='yj_sync_')
     try:
@@ -270,6 +279,11 @@ def test_sync():
         check('生成的文件齐全（含 background.js 和图标）', all(os.path.exists(os.path.join(d, p)) for p in
               ('manifest.json', 'background.js', 'inject.js', 'main.js', 'popup.html', 'popup.js', 'icons/icon128.png')))
         check('不会带上安装说明.txt', not os.path.exists(os.path.join(d, '安装说明.txt')))
+        with open(os.path.join(d, 'manifest.json'), encoding='utf-8') as f:
+            m = json.load(f)
+        icons = sorted({(int(k), v) for part in (m['icons'], m['action']['default_icon']) for k, v in part.items()})
+        check('manifest 里写的图标都在，大小和写的一样', len(icons) == 5 and all(png_size(os.path.join(d, v)) == (k, k) for k, v in icons), str(icons))
+        check('图标文件夹里没有用不着的', sorted(os.listdir(os.path.join(d, 'icons'))) == sorted(os.path.basename(v) for _, v in icons))
         # 弄坏一个文件、删掉一个文件 -> 再同步应该修回来
         open(os.path.join(d, 'inject.js'), 'w', encoding='utf-8').write('// 被改坏了')
         os.remove(os.path.join(d, 'background.js'))

@@ -60,7 +60,7 @@ NO_LNA = LOAD_EXT + ',LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSocket
 
 
 def edge_args(profile, ext, *more, features=LOAD_EXT):
-    return [EDGE, '--headless=new', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+    return [EDGE, '--headless=new', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-sync',
             '--disable-features=' + features, '--load-extension=' + ext, *more]
 
 

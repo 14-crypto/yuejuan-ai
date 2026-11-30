@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -32 1088 1088">
+<defs><g id="p"><path d="M610 512L780.1 455.6A274 274 0 0 1 780.1 568.4Z" fill="#FFA33A" stroke="#FFA33A" stroke-width="36" stroke-linejoin="round"/><path d="M670.7 502.5L757.4 494.8" stroke="#FFC173" stroke-width="21" stroke-linecap="round"/></g></defs>
+<path d="M1024 512C1024 759.7 1029.8 885.7 957.7 957.7C885.7 1029.8 759.7 1024 512 1024C264.3 1024 138.3 1029.8 66.3 957.7C-5.8 885.7 0 759.7 0 512C0 264.3 -5.8 138.3 66.3 66.3C138.3 -5.8 264.3 0 512 0C759.7 0 885.7 -5.8 957.7 66.3C1029.8 138.3 1024 264.3 1024 512Z" fill="#3F9C78"/>
+<circle cx="512" cy="532" r="378" fill="#368C6A"/>
+<circle cx="512" cy="512" r="378" fill="#FF8A1E"/>
+<circle cx="512" cy="512" r="338" fill="#FFF1DA"/>
+<use href="#p" transform="rotate(18 512 512)"/>
+<use href="#p" transform="rotate(54 512 512)"/>
+<use href="#p" transform="rotate(90 512 512)"/>
+<use href="#p" transform="rotate(126 512 512)"/>
+<use href="#p" transform="rotate(162 512 512)"/>
+<use href="#p" transform="rotate(198 512 512)"/>
+<use href="#p" transform="rotate(234 512 512)"/>
+<use href="#p" transform="rotate(270 512 512)"/>
+<use href="#p" transform="rotate(306 512 512)"/>
+<use href="#p" transform="rotate(342 512 512)"/>
+</svg>

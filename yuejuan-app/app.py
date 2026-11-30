@@ -419,7 +419,9 @@ def main():
     else:
         c.probe_stale()
     try:
-        webview.start(gui='edgechromium', private_mode=True, storage_path=webview_data_dir(), debug=bool(os.environ.get('YJ_DEBUG')))
+        # icon：不给的话它从 exe 里取一张大的，标题栏上的小图标就是硬缩出来的、发糊；给了就各用各的尺寸
+        webview.start(gui='edgechromium', private_mode=True, storage_path=webview_data_dir(), debug=bool(os.environ.get('YJ_DEBUG')),
+                      icon=os.path.join(core.ASSET_DIR, 'app.ico'))
     except Exception:
         core.emit('程序', '界面没能打开：\n' + traceback.format_exc())
         message_box('软件的界面没能打开。\n\n请重启电脑再试；还不行，打开下面的地址，重新装一次微软的 WebView2 运行库（免费，一两分钟）：\n' + WEBVIEW2_DOWNLOAD)

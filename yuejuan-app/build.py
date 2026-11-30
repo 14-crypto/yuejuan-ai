@@ -195,9 +195,7 @@ def write_assets():
     shutil.copytree(UI, os.path.join(ASSETS, 'ui'), ignore=shutil.ignore_patterns('.*', '*.bak'))
     # 浏览器扩展：打进 exe，软件运行时补出来给用户装
     shutil.copytree(EXT, os.path.join(ASSETS, 'extension'), ignore=shutil.ignore_patterns('安装说明.txt', '.*'))
-    if not os.path.exists(ICON):  # 图标由 make_icon.py 画（同时更新扩展的图标），改图标时单独跑它
-        subprocess.run([sys.executable, os.path.join(HERE, 'make_icon.py')], check=True)
-    shutil.copy2(ICON, os.path.join(ASSETS, 'app.ico'))
+    shutil.copy2(ICON, os.path.join(ASSETS, 'app.ico'))   # 窗口用的；图标是 make_icon.py 画的，改图标时单独跑它
     return mine
 
 
