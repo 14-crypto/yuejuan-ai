@@ -156,13 +156,21 @@ class App:
 
     def attach(self, timeout=40):
         """连上窗口里的网页（界面加载好、取到 boot 为止）"""
-        ws = cdp.find_page(self.cdp_port, timeout, url_prefix='http://127.0.0.1:', alive=self.alive)
-        if not ws:
-            return None
-        self.page = cdp.Page(ws)
-        if not self.page.wait('window.yj && yj.boot && yj.state', 20):
-            return None
-        return self.page
+        end = time.time() + timeout
+        while True:
+            ws = cdp.find_page(self.cdp_port, max(1, end - time.time()), url_prefix='http://127.0.0.1:', alive=self.alive)
+            if not ws:
+                return None
+            try:
+                self.page = cdp.Page(ws, timeout=3)
+                if self.page.wait('window.yj && yj.boot && yj.state', 20):
+                    return self.page
+                return None
+            except Exception:            # 刚崩、正在重新加载：连上的那个已经不灵了，等一下再连
+                self.page = None
+                if time.time() > end or not self.alive():
+                    return None
+                time.sleep(0.3)
 
     def reattach(self, timeout=20):
         if self.page:

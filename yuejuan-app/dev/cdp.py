@@ -59,7 +59,8 @@ def find_page(port, timeout=40, url_prefix='', alive=None):
 class Page:
     """连到一个网页（DevTools 的 websocket）：在里面算表达式、等条件、截图、发鼠标键盘事件（只发给这个网页）"""
 
-    def __init__(self, ws_url):
+    def __init__(self, ws_url, timeout=60):
+        """timeout：连上以后头几条命令最多等多久（网页崩着的时候它一直不回，要早点放弃、重新连）"""
         self.ws = websocket.create_connection(ws_url, timeout=90, suppress_origin=True, enable_multithread=True)
         self.next_id = 0
         self.pending = {}
@@ -67,8 +68,12 @@ class Page:
         self.console, self.errors = [], []
         self.alive = True
         threading.Thread(target=self._reader, daemon=True).start()
-        for m in ('Page.enable', 'Runtime.enable', 'Log.enable'):
-            self.send(m)
+        try:
+            for m in ('Page.enable', 'Runtime.enable', 'Log.enable'):
+                self.send(m, timeout=timeout)
+        except CDPError:
+            self.detach()
+            raise
 
     def detach(self):
         self.alive = False
@@ -82,6 +87,8 @@ class Page:
         while self.alive:
             try:
                 msg = json.loads(self.ws.recv())
+            except websocket.WebSocketTimeoutException:
+                continue                # 好久没有消息：网页在发呆，连接没断
             except Exception:
                 self.alive = False      # 连接断了（网页 / 窗口关了）
                 for slot in list(self.pending.values()):

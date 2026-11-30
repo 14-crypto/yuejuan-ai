@@ -7,6 +7,7 @@ r"""
 用法：python -X utf8 dev\smoke_exe.py              测打包好的 AI阅卷助手.exe
       python -X utf8 dev\smoke_exe.py --source     测源码（python app.py）：打包前先用它看一眼
       python -X utf8 dev\smoke_exe.py 路径\某个.exe
+      加 --only crash,reopen 只跑某几项（first_run logs running session_end crash reopen double_launch data_dir dark_title）
 截图在 %TEMP%\yj_smoke\。「启动服务、关窗口要确认」那一项要 8760、8767 端口空着（软件开着就跳过）。
 """
 import json
@@ -23,7 +24,8 @@ import fake_data  # noqa: E402
 import winapp  # noqa: E402
 
 SOURCE = '--source' in sys.argv
-ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+ONLY = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else []
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--') and a != ','.join(ONLY)]
 EXE = ARGS[0] if ARGS else DEFAULT_EXE
 OUT = os.path.join(tempfile.gettempdir(), 'yj_smoke')
 RESULTS = []
@@ -252,7 +254,7 @@ def scenario_crash():
         except Exception:
             pass
         time.sleep(1.5)
-        back = app.reattach(25)
+        back = app.reattach(120)                           # 浏览器内核崩溃时要先写一份转储，写完软件才收到通知：一般一秒多，偶尔要几十秒
         check('[%s] 显示界面的进程崩了：自动重新加载，界面回来了' % label, back and app.page.wait("document.querySelector('#svc-chip') && document.querySelector('#svc-chip').textContent === '运行中'", 15))
         check('[%s] 崩溃的时候服务一直在运行' % label, not port_free(8767))
         check('[%s] 没有弹出多余的消息框' % label, app.message_box(1) is None)
@@ -453,15 +455,9 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
     print('测的是：%s' % ('源码 app.py' if SOURCE else EXE))
-    scenario_first_run()
-    scenario_logs()
-    scenario_running()
-    scenario_session_end()
-    scenario_crash()
-    scenario_reopen()
-    scenario_double_launch()
-    scenario_data_dir()
-    scenario_dark_title()
+    for f in (scenario_first_run, scenario_logs, scenario_running, scenario_session_end, scenario_crash, scenario_reopen, scenario_double_launch, scenario_data_dir, scenario_dark_title):
+        if not ONLY or f.__name__[len('scenario_'):] in ONLY:
+            f()
     check('你自己开着的软件窗口没被动', all(winapp.user32.IsWindow(h) for h in others))
     for s in SKIPPED:
         print('SKIP ' + s)
