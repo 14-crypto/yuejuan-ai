@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "AI 阅卷助手",
+  "version": "1.3.1",
+  "description": "打开新教育 / 智学网 / 阅小二 / 只有实验的阅卷页面时，自动加载本地 AI 阅卷面板，不用再去 F12 控制台粘贴代码。",
+  "permissions": ["alarms"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.xinjiaoyu.cn/*",
+        "https://*.xinjiaoyu.com/*",
+        "https://*.zhixue.com/*",
+        "https://*.haoyuejuan.com/*"
+      ],
+      "js": ["inject.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://*.ai2k12.com/*"
+      ],
+      "js": ["inject.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://*.ai2k12.com/*"
+      ],
+      "js": ["main.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "AI 阅卷助手",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  }
+}

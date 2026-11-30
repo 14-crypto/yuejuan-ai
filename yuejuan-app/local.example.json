@@ -1,0 +1,6 @@
+{
+  "default_base": "https://api.example.com",
+  "default_model": "",
+  "out_dir": "dist",
+  "never_ship": []
+}

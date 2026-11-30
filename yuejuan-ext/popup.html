@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  body { width: 280px; margin: 0; font: 13px/1.5 "Microsoft YaHei", sans-serif; color: #222; background: #fff; }
+  h1 { margin: 0; padding: 10px 14px; font-size: 14px; background: #f0f5ff; border-bottom: 1px solid #e3e8ef; }
+  .list { padding: 6px 14px 10px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f2f4f8; }
+  .row:last-child { border-bottom: 0; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #bbb; flex: none; }
+  .dot.on { background: #19a15f; }
+  .dot.off { background: #bbb; }
+  .name { flex: 1; }
+  .name small { color: #999; margin-left: 4px; }
+  .state { color: #999; }
+  .state.on { color: #19a15f; }
+  .state.off { color: #999; }
+  .tip { padding: 8px 14px 12px; color: #888; font-size: 12px; border-top: 1px solid #e3e8ef; }
+  .tip b { color: #555; }
+</style>
+</head>
+<body>
+  <h1>AI 阅卷助手</h1>
+  <div class="list" id="list"></div>
+  <div class="tip">
+    打开阅卷页面会<b>自动加载面板</b>，不用再去控制台粘贴代码。<br>
+    你用的那个网站若显示“未启动”，先打开 <b>AI阅卷助手</b>，选好阅卷网站并点「启动」，再刷新阅卷页面。
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

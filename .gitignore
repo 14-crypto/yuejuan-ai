@@ -1,0 +1,42 @@
+# —— 用户的数据：学生的答题图、分数、评语，绝不进仓库 ——
+阅卷记录/
+历史数据/
+*_images/
+*_log*.jsonl
+*_log*.csv
+*_log*.html
+*_proxy.log
+ai2k12_*.json
+ai2k12_*.jsonl
+运行记录*.log
+已查看.json
+诊断信息*.zip
+AI阅卷助手_诊断信息_*.zip
+
+# —— 自己的设置、口令 ——
+local.json
+settings.json
+secrets/
+.env
+*.pem
+*.key
+
+# —— 打包、运行时生成的 ——
+build/
+dist/
+浏览器扩展/
+__pycache__/
+*.pyc
+*.spec
+*.old
+*.tmp
+.venv/
+venv/
+
+# —— 编辑器、系统 ——
+.vscode/
+.idea/
+.claude/
+Thumbs.db
+desktop.ini
+.DS_Store

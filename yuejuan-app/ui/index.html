@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 阅卷助手</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <div class="brand"><img src="logo.png" alt=""><div><b>AI 阅卷助手</b><span id="brand-ver"></span></div></div>
+    <nav class="nav" id="nav">
+      <a href="#/service" data-page="service" draggable="false"><i class="ic" data-g="&#xE9D9;"></i><span>服务</span><em class="badge-dot"></em></a>
+      <a href="#/logs" data-page="logs" draggable="false"><i class="ic" data-g="&#xE9F9;"></i><span>阅卷日志</span><em class="badge-dot"></em></a>
+      <a href="#/ext" data-page="ext" draggable="false"><i class="ic" data-g="&#xEA86;"></i><span>浏览器扩展</span><em class="badge-dot"></em></a>
+      <a href="#/settings" data-page="settings" draggable="false"><i class="ic" data-g="&#xE713;"></i><span>设置</span><em class="badge-dot"></em></a>
+    </nav>
+    <div class="side-status" id="side-status" title="去「服务」页">
+      <span class="dot" id="ss-dot"></span>
+      <div style="min-width:0"><div class="ss-t" id="ss-t">正在启动…</div><div class="ss-s" id="ss-s"></div></div>
+    </div>
+    <div class="side-ver" id="side-ver"></div>
+  </aside>
+  <main class="main" id="main">
+    <section class="page" id="page-service"></section>
+    <section class="page" id="page-logs"></section>
+    <section class="page" id="page-ext"></section>
+    <section class="page" id="page-settings"></section>
+  </main>
+</div>
+<div class="toast-root" id="toast-root"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
