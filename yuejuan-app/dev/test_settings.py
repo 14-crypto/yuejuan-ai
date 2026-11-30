@@ -188,6 +188,83 @@ def test_forget():
         core._modules.pop('zhixue')
 
 
+class Relay:
+    """假的大模型接口：记下收到的请求，原样回一句话"""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.got = got = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8'))
+                got.append((self.path, self.headers.get('Authorization'), body))
+                data = json.dumps({'choices': [{'message': {'role': 'assistant', 'content': '收到 %s' % body.get('model')}}]}).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        self.srv = ThreadingHTTPServer(('127.0.0.1', 0), H)
+        self.base = 'http://127.0.0.1:%d' % self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+
+def test_forward():
+    """四个转发程序真的把阅卷请求发给设置里填的接口：地址、Key、模型、内容都对，回复原样交回网页。地址的几种写法都试"""
+    import base64
+    import importlib
+    import io
+    import threading
+
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGB', (60, 40), 'white').save(buf, 'PNG')
+    img = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
+    r = Relay()
+    for key, module, origin in (('xinjiaoyu', 'ai_grader_proxy', 'https://www.xinjiaoyu.com'), ('zhixue', 'zhixue_proxy', 'https://www.zhixue.com'),
+                                ('haoyuejuan', 'haoyuejuan_proxy', 'https://www.haoyuejuan.com'), ('ai2k12', 'ai2k12_proxy', 'https://qm.ai2k12.com')):
+        sys.path.insert(0, site_dir(key))
+        m = importlib.import_module(module)
+        m.print = lambda *a, **k: None
+        core.relocate(m, os.path.join(TMP, 'fwd', key))
+        with socket.socket() as so:
+            so.bind(('127.0.0.1', 0))
+            m.PORT = so.getsockname()[1]
+        srv = m.start()
+        threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
+        try:
+            for tail, path in (('', '/v1/chat/completions'), ('/v1', '/v1/chat/completions'), ('/api/v3', '/api/v3/chat/completions'), ('/compatible-mode/v1', '/compatible-mode/v1/chat/completions')):
+                s = aiconf.to_settings({}, aiconf.clean_base(r.base + tail)[0], KEY, 'my-vision-model')
+                aiconf.apply(key, m, *aiconf.from_settings(s), aiconf.model_from_settings(s))
+                r.got.clear()
+                ask = {'model': 'deepseek-v4.1-flash', 'temperature': 0, 'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': '照抄学生写的内容'}, {'type': 'image_url', 'image_url': {'url': img}}]}]}
+                req = urllib.request.Request('http://127.0.0.1:%d/v1/chat/completions' % m.PORT, data=json.dumps(ask).encode('utf-8'), headers={'Content-Type': 'application/json', 'Origin': origin})
+                with OPENER.open(req, timeout=10) as resp:
+                    st, back = resp.status, json.loads(resp.read().decode('utf-8'))
+                ok = len(r.got) == 1 and r.got[0][0] == path and r.got[0][1] == 'Bearer ' + KEY and r.got[0][2]['model'] == 'my-vision-model' and r.got[0][2]['temperature'] == 0
+                content = r.got[0][2]['messages'][0]['content'] if r.got else []
+                check('%s：接口地址写成 …%s，请求发到 %s，Key、模型、参数都对' % (key, tail or '（只有域名）', path), ok, [(g[0], g[2].get('model')) for g in r.got])
+                check('%s：题目和答题图都带上了，回复原样交回网页' % key, [c['type'] for c in content] == ['text', 'image_url'] and content[1]['image_url']['url'].startswith('data:image/')
+                      and st == 200 and back['choices'][0]['message']['content'] == '收到 my-vision-model', (st, back))
+            aiconf.apply(key, m, *aiconf.from_settings({}), '')      # 服务开着的时候把 Key 清掉
+            r.got.clear()
+            try:
+                OPENER.open(urllib.request.Request('http://127.0.0.1:%d/v1/chat/completions' % m.PORT, data=json.dumps(ask).encode('utf-8'), headers={'Content-Type': 'application/json'}), timeout=10)
+                code = 200
+            except urllib.error.HTTPError as e:
+                code = e.code
+            check('%s：服务开着时清掉 Key，马上就不再往外发' % key, code in (400, 401) and not r.got, (code, len(r.got)))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+    r.srv.shutdown()
+
+
 def test_run_alone():
     """四个转发程序单独运行：设置、记录都和软件用同一份，源码文件夹里一个文件都不多"""
     sites = (('xinjiaoyu', 'ai_grader_proxy.py', 8765, '新教育', 'ai_grader_log.jsonl'), ('zhixue', 'zhixue_proxy.py', 8766, '智学网', 'zhixue_log.jsonl'),
@@ -237,7 +314,7 @@ def test_run_alone():
 
 def main():
     try:
-        for f in (test_crypt, test_settings, test_migrate, test_local, test_apply, test_data_dir, test_forget) + (() if '--quick' in sys.argv else (test_run_alone,)):
+        for f in (test_crypt, test_settings, test_migrate, test_local, test_apply, test_data_dir, test_forget, test_forward) + (() if '--quick' in sys.argv else (test_run_alone,)):
             f()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
