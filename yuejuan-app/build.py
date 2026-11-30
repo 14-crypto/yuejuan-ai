@@ -147,6 +147,15 @@ def secrets_in_exe(exe):
         os.remove(path)
 
 
+def foreign_dlls():
+    """打进 exe 的 DLL 里，不是 Python 自己（和装在它里面的包）带的有哪些：[(名字, 从哪来的)]"""
+    mine = [os.path.normcase(os.path.realpath(d)) + os.sep for d in {sys.prefix, sys.base_prefix}]
+    with open(os.path.join(BUILD, 'work', 'AIYueJuan', 'Analysis-00.toc'), encoding='utf-8') as f:
+        found = re.findall(r"\('([^']+)',\s*'([^']+)',\s*'(?:BINARY|EXTENSION)'\)", f.read())
+    return sorted({(name, src) for name, src in ((n, s.replace('\\\\', '\\')) for n, s in found)
+                   if not os.path.normcase(os.path.realpath(src)).startswith(tuple(mine))})
+
+
 def version_file(path):
     v = '.'.join(map(str, VERSION))
     with open(path, 'w', encoding='utf-8') as f:
@@ -214,9 +223,15 @@ def main():
     for mod in EXCLUDES:
         cmd += ['--exclude-module', mod]
     cmd.append(os.path.join(HERE, 'app.py'))
-    env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+    # PATH 只留 Python 和 Windows 的文件夹：不然 PyInstaller 会从别的软件那里（TeX、JDK……谁排在前面就是谁）捡 DLL 打进来
+    win = os.environ.get('SystemRoot') or 'C:\\Windows'
+    path = os.pathsep.join([os.path.dirname(sys.executable), os.path.join(win, 'System32'), win])
+    env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PATH=path)
     subprocess.run(cmd, check=True, env=env)
     exe = os.path.join(BUILD, 'dist', 'AIYueJuan.exe')
+    foreign = foreign_dlls()
+    if foreign:
+        sys.exit('检查没通过：打进去的 DLL 里有不是 Python 自己带的：%s' % '、'.join('%s（%s）' % x for x in foreign))
     keys, blocked = secrets_in_exe(exe)   # 读出 exe 里所有的字符串，看里面到底带没带
     if keys:
         sys.exit('检查没通过：exe 里还能找到像 API Key 的内容（在 %s），不能发出去。' % '、'.join(keys))
