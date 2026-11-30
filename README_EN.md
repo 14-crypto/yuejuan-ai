@@ -4,7 +4,6 @@
 
 # AI Grading Assistant
 
-[![Release](https://img.shields.io/github/v/release/14-crypto/yuejuan-ai?label=release)](https://github.com/14-crypto/yuejuan-ai/releases)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)](https://github.com/14-crypto/yuejuan-ai/releases)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![WebView2](https://img.shields.io/badge/WebView2-pywebview-0F9D58)](https://pywebview.flowrl.com/)
