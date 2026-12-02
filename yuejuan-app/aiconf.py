@@ -2,10 +2,8 @@
 r"""
 AI 接口设置：接口地址 + API Key + 模型
 
-转发程序（各网站文件夹里的 *_proxy.py）自己不带地址和 Key，软件「设置」里填的那一份由这里交给它们：
-  · 填好了 → 四个转发程序都用它（马上生效，不用重启服务）；没填好 → 服务启动不了，界面提示去「设置」填。
-  · 模型：一把 Key 往往能调好多个模型，设置里选哪个就用哪个（转发程序把网页发来的请求里的 model 换成它，MODEL_OVERRIDE）；
-         没选就是 DEFAULT_MODEL，也就是四个网站的面板脚本本来写的那个。
+认题目、批改（desk.py、grader.py）每次都来这里取，改了马上生效，不用重启；没填好 → 服务启动不了，界面提示去「设置」填。
+  · 模型：一把 Key 往往能调好多个模型，设置里选哪个就用哪个；没选就是 DEFAULT_MODEL。
 另外有「测试」：这把 Key 加这个模型能不能拿来阅卷——查模型列表（不花钱）、再让模型读一张写着四个数字的小图（阅卷靠看答题图，光能聊天不够）。
 
 设置文件里的写法（settings.json）：  "ai": {"base": "https://…", "key_enc": "…", "model": "…"}
@@ -41,10 +39,9 @@ def _local_defaults():
 
 _LOCAL = _local_defaults()
 DEFAULT_BASE = str(_LOCAL.get('default_base') or '').strip().rstrip('/')
-DEFAULT_MODEL = str(_LOCAL.get('default_model') or '').strip() or 'deepseek-v4.1-flash'   # 四个网站的面板脚本本来用的模型：设置里没选模型就用它
+DEFAULT_MODEL = str(_LOCAL.get('default_model') or '').strip() or 'deepseek-v4.1-flash'   # 设置里没选模型就用它
 NEED_BASE = '先填接口地址（OpenAI 兼容接口的网址，向给你 Key 的人要）'
-GRADING_MAX_TOKENS = {'haoyuejuan': 16000}   # 面板脚本阅卷时让模型最多写多少（作文要写评语，长一些）；测试时用同样的数，模型不接受就当场知道
-GRADING_MAX_TOKENS_DEFAULT = 8000
+GRADING_MAX_TOKENS = 8000   # 阅卷时让模型最多写多少；测试时用同样的数
 
 
 # ======================= 填进来的文字：清理、检查 =======================
@@ -217,26 +214,6 @@ def migrate(s):
     return json.dumps(s, sort_keys=True) != before
 
 
-# ======================= 交给转发程序 =======================
-def apply(platform_key, m, base, key, model=None):
-    """把设置里的接口地址、key 和模型交给转发程序模块 m；缺一样就都清空（它会回"还没有 API Key"）。
-    转发程序每次调用大模型时才去读 MODELS / API_KEY / MODEL_OVERRIDE，所以服务开着的时候换也马上生效。返回能不能用"""
-    pair = (api_root(base), key) if base and key else ('', '')
-    if platform_key == 'xinjiaoyu':
-        m.API_BASE, m.API_KEY = pair
-    else:   # 新建一个字典再整个换上去：别的线程正在读的时候也不会读到一半
-        m.MODELS = dict.fromkeys(list(m.MODELS) + ([model] if model else []), pair)
-    m.MODEL_OVERRIDE = model or ''   # 转发时把网页面板请求里的 model 换成它（空 = 不换）
-    return bool(pair[1])
-
-
-def has_key(platform_key, m):
-    """转发程序现在手里有没有能用的地址和 key"""
-    if platform_key == 'xinjiaoyu':
-        return bool(m.API_BASE and m.API_KEY)
-    return any(b and k for b, k in m.MODELS.values())
-
-
 # ======================= 测试 =======================
 def _why_failed(e, timeout):
     reason = getattr(e, 'reason', e)
@@ -256,7 +233,7 @@ def _why_failed(e, timeout):
 def _http(method, url, key, body=None, timeout=12):
     """返回 (状态码, 响应内容, 连不上的原因)；连不上时状态码是 None"""
     try:
-        headers = {'Authorization': 'Bearer ' + key}
+        headers = {'Authorization': 'Bearer ' + key, 'User-Agent': 'AIYueJuan/3'}   # 有的接口前面有防火墙，会拦 Python 默认的客户端名
         data = None
         if body is not None:
             data = json.dumps(body, ensure_ascii=False).encode('utf-8')
@@ -306,23 +283,25 @@ def _reply_text(data):
         return ''
 
 
-def test_image(digits):
-    """测试用的小图：白底黑字写着几个数字（模型要真的看得见图才读得出来），返回 data:image/png;base64,… 网址"""
-    from PIL import Image, ImageDraw, ImageFont
-    font = None
+def digits_font(px):
+    """写数字用的字体：系统里的，找不到就用 Pillow 自带的"""
+    from PIL import ImageFont
     for name in ('arial.ttf', 'segoeui.ttf', 'DejaVuSans.ttf'):
         try:
-            font = ImageFont.truetype(name, 60)
-            break
+            return ImageFont.truetype(name, px)
         except OSError:
             continue
-    if font is None:
-        try:
-            font = ImageFont.load_default(size=60)
-        except TypeError:
-            font = ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=px)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def test_image(digits):
+    """测试用的小图：白底黑字写着几个数字（模型要真的看得见图才读得出来），返回 data:image/png;base64,… 网址"""
+    from PIL import Image, ImageDraw
     im = Image.new('RGB', (360, 120), 'white')
-    ImageDraw.Draw(im).text((30, 24), '  '.join(digits), fill='black', font=font)
+    ImageDraw.Draw(im).text((30, 24), '  '.join(digits), fill='black', font=digits_font(60))
     buf = io.BytesIO()
     im.save(buf, 'PNG')
     return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
@@ -350,7 +329,7 @@ def list_models(base, key, timeout=12):
     return None, '没拿到模型列表（HTTP %d：%s）' % (st, _snippet(data, key))
 
 
-def test_ai(base, key, model, max_tokens=GRADING_MAX_TOKENS_DEFAULT, digits=None, timeout=90):
+def test_ai(base, key, model, max_tokens=GRADING_MAX_TOKENS, digits=None, timeout=90):
     """「测试」：这把 Key 加这个模型能不能拿来阅卷。按顺序查：
       1. Key：问一下模型列表（不花钱）。连不上、Key 不对就到此为止；拿到列表就顺便看看这个模型在不在里面；
       2. 模型 + 看图：用阅卷时一样的参数发一张写着四个数字的小图，让它把数字读出来（阅卷靠看答题图，光能聊天不够）；

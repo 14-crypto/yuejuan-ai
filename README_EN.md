@@ -20,11 +20,13 @@
 
 AI Grading Assistant is a Windows desktop app that works together with a browser extension. It grades written answers with a large language model directly on the marking page of online exam platforms, and fills the score back into the page.
 
+Teachers put in the question and the reference answer. The model recognizes the question and drafts a marking scheme, which the teacher reviews and edits before grading starts. While grading, the app derives rules from the papers whose scores the teacher changed, so that later papers follow the teacher's standard.
+
 It is made for teachers. Unzip and run; Python is not required. You bring your own model endpoint, which can be any OpenAI-compatible API that accepts images. The supported platforms are used by schools in China, and the interface is in Chinese.
 
-![Grading log](docs/img/logs.png)
+![Grading](docs/img/grade.png)
 
-<div align="center"><sub>All students, essays and scores in the screenshots are test data</sub></div>
+<div align="center"><sub>All questions, students and scores in the screenshots are test data</sub></div>
 
 ## Important Notice
 
@@ -32,41 +34,50 @@ Please read the following before use:
 
 - Accuracy: the model makes mistakes, and the teacher's review is final. Grade a batch in semi-automatic mode first, and switch to fully automatic only after checking the results.
 - Submission: fully automatic mode submits scores on the platform.
-- Student data: answer sheet images are sent to the model endpoint you configure. They are personal information, so check your school's policy before using a third-party API.
+- Student data: questions, answers and answer sheet images are sent to the model endpoint you configure. Answer sheets are personal information, so check your school's policy before using a third-party API.
 - Platform rules: this project is not affiliated with any marking platform or model provider. Use it only where the platform and your school allow it. Some features may stop working when a platform changes its pages.
 
 ## Supported Platforms
 
-| Platform | Subject and question type | Semi-auto | Full-auto | Re-grade |
-| :-- | :-- | :-: | :-: | :-: |
-| Xinjiaoyu (新教育) | Chinese: short answers on classical poetry | ✓ | ✓ | |
-| Zhixue (智学网) | Math: fill-in-the-blank, worked solutions | ✓ | ✓ | |
-| Yuexiao'er (阅小二) | Chinese: essays | ✓ | ✓ | |
-| Zhiyou Shiyan (只有实验) | Math: fill-in-the-blank, worked solutions | ✓ | ✓ | ✓ |
+| Platform | Semi-auto | Full-auto | Re-grade |
+| :-- | :-: | :-: | :-: |
+| Xinjiaoyu (新教育) | ✓ | ✓ | |
+| Zhixue (智学网) | ✓ | ✓ | |
+| Yuexiao'er (阅小二) | ✓ | ✓ | |
+| Zhiyou Shiyan (只有实验) | ✓ | ✓ | ✓ |
 
 - Semi-auto: the score is filled in and the teacher submits it.
 - Full-auto: the score is filled in and submitted. Grading pauses on answers that cannot be decided.
 - Re-grade: change a score in the app's grading log, and the panel goes back to the platform and updates it.
 
-Only a small set of questions is built in for each platform. Questions, reference answers and scoring rules live in the panel scripts (`CONFIG` at the top of `*_grader.js`), so using a new question means editing the script and rebuilding. Adding questions from within the app is on the [roadmap](#roadmap).
+Questions come from the teacher and can be of any subject. There are three ways of grading. The model picks one for each question, and it can be changed by hand:
+
+| Method | Used for | How it works |
+| :-- | :-- | :-- |
+| By points | worked solutions, source-based and short answers | each point is judged separately and the program adds them up; final results can be checked by the program |
+| Blanks | fill-in-the-blank, dictation | the model only transcribes, and the program checks against the answer key |
+| By level | essays, open-ended answers | a level is chosen first, then a score within it; word count and typo deductions are calculated by the program |
 
 ## Features
 
-- Fill-in-the-blank: the model transcribes the answer, and the program checks it against the answer key
-- Worked solutions: scored point by point
-- Essays: scored by rubric category, with word counts based on the answer grid
+- Questions and answers can be screenshots, photos, PDF, Word or text; every question on a full paper is recognized
+- Reference answers become an editable marking scheme with the total checked; the model can draft one when there is none
+- Rules are derived from papers whose scores the teacher changed, and can be tried out on the same papers
 - Illegible or undecidable answers are flagged for manual review
-- Grading log with the original sheet, score and comments side by side, plus search, filters and keyboard navigation
+- Papers reported as blank are verified again, so an image lost by the endpoint is not scored 0
+- Grading log separated by exam and question, with the original sheet, score and comments side by side, plus search, filters and keyboard navigation
 - Built-in endpoint test that checks whether the model can read images
-- Records are stored locally and can be cleaned up by platform and date
+- Questions and records are stored locally and can be cleaned up by platform and date
 
 ## Screenshots
 
-| Service | Settings |
+| Choosing questions | Marking scheme |
 | :-: | :-: |
-| ![Service](docs/img/service.png) | ![Settings](docs/img/settings.png) |
-| **Browser extension** | **Record cleanup** |
-| ![Browser extension](docs/img/ext.png) | ![Record cleanup](docs/img/clean.png) |
+| ![Choosing questions](docs/img/pick.png) | ![Marking scheme](docs/img/table.png) |
+| **Deriving rules** | **Grading panel** |
+| ![Deriving rules](docs/img/rules.png) | ![Grading panel](docs/img/panel.png) |
+| **Grading log** | **Settings** |
+| ![Grading log](docs/img/logs.png) | ![Settings](docs/img/settings.png) |
 
 ## Getting Started
 
@@ -80,14 +91,15 @@ Only a small set of questions is built in for each platform. Questions, referenc
 
 1. Download the zip from [Releases](https://github.com/14-crypto/yuejuan-ai/releases) and extract it to a permanent folder.
 2. Run `AI阅卷助手.exe`. The program is not code-signed. If SmartScreen appears, click "More info", then "Run anyway".
-3. On the Settings page (设置), choose the platform, enter the endpoint URL, API key and model, click Test (测试), and save once it passes.
+3. Choose the platform on the Grading page (改卷). On the Settings page (设置), enter the endpoint URL, API key and model, click Test (测试), and save once it passes.
 4. Open the Browser Extension page (浏览器扩展) and follow the steps to load the extension.
 
 ### Usage
 
-1. Click Start (启动) on the Service page (服务).
-2. Open or refresh the marking page. The grading panel appears in the lower-left corner.
-3. Choose semi-auto (半自动) or full-auto (全自动) in the panel and click Start (开始).
+1. Put a question on the Grading page (改卷) and choose which ones to grade.
+2. Put in the reference answer and check the marking scheme.
+3. Click Start (启动) and open or refresh the marking page. The grading panel appears on it.
+4. Grade a few papers in semi-auto mode (半自动), go back to the Grading page to refine the rules, then grade the rest.
 
 ## Configuration
 
@@ -100,7 +112,7 @@ Only a small set of questions is built in for each platform. Questions, referenc
 
 ## How It Works
 
-The browser extension injects the panel script into the marking page. The panel talks to a local proxy on `127.0.0.1`, which downloads the answer sheet image, attaches the API key, calls the model endpoint, writes the result to a local log and returns it to the page. The key never reaches the web page.
+The browser extension injects the panel script into the marking page. The panel talks to the app on `127.0.0.1`. The app downloads the answer sheet image, sends it to the model endpoint together with the question and the marking scheme, works out the score, writes it to a local log and returns it to the page. Questions, answers and the key stay in the app and never reach the web page.
 
 There is no server side and no telemetry. The app contacts only two places: the model endpoint you configure, and the marking platform's answer sheet images.
 
@@ -112,10 +124,7 @@ yuejuan-ai/
 │   ├── ui/          user interface
 │   └── dev/         tests
 ├── yuejuan-ext/     browser extension
-├── xinjiaoyu/       Xinjiaoyu: proxy and panel script
-├── zhixue/          Zhixue: proxy and panel script
-├── haoyuejuan/      Yuexiao'er: proxy and panel script
-├── ai2k12/          Zhiyou Shiyan: proxy and panel script
+├── panel/           panel on the marking page
 └── docs/            documentation
 ```
 
@@ -134,7 +143,6 @@ See the [development guide](docs/DEVELOPMENT.md) for the code layout, tests and 
 
 ## Roadmap
 
-- [ ] Add questions, reference answers and scoring rules from within the app
 - [ ] Support more platforms
 
 ## Contributing

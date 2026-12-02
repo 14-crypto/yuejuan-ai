@@ -35,7 +35,10 @@ import cdp  # noqa: E402,F401   先载入：它留住真的 subprocess.Popen（�
 import core  # noqa: E402
 import fake_data  # noqa: E402
 import hub as hubmod  # noqa: E402
+import sites  # noqa: E402
 import webapi  # noqa: E402
+for _p in sites.SITES:
+    _p['port'] += 10000      # 各网站的服务用测试自己的端口：用户的软件可能正开着
 core.UI_DIR = os.environ.get('YJ_UI_DIR') or core.UI_DIR   # 换一份界面来测（故意改坏了的副本，验证测试本身抓不抓得到）
 
 CALLS = {'popen': [], 'startfile': [], 'pick': [], 'save': []}

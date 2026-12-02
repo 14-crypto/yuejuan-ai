@@ -7,9 +7,11 @@ r"""
 用法：python -X utf8 dev\smoke_exe.py              测打包好的 AI阅卷助手.exe
       python -X utf8 dev\smoke_exe.py --source     测源码（python app.py）：打包前先用它看一眼
       python -X utf8 dev\smoke_exe.py 路径\某个.exe
-      加 --only crash,reopen 只跑某几项（first_run logs running session_end crash reopen double_launch data_dir dark_title）
+      加 --only crash,reopen 只跑某几项（first_run logs grade running session_end crash reopen double_launch data_dir dark_title）
 截图在 %TEMP%\yj_smoke\。「启动服务、关窗口要确认」那一项要 8760、8767 端口空着（软件开着就跳过）。
 """
+import base64
+import io
 import json
 import os
 import shutil
@@ -17,9 +19,13 @@ import socket
 import sys
 import tempfile
 import time
+import urllib.request
+
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _paths import APP_SRC, EXE as DEFAULT_EXE  # noqa: E402
+import fake_ai  # noqa: E402
 import fake_data  # noqa: E402
 import winapp  # noqa: E402
 
@@ -84,12 +90,12 @@ def scenario_first_run():
         boot = p.js('yj.boot')
         check('[%s] 版本号对、%s' % (label, '直接跑源码（没有打包时间）' if SOURCE else '带着打包时间'),
               boot['version'] and (not boot['built'] if SOURCE else bool(boot['built'])), '%s %s' % (boot['version'], boot['built']))
-        check('[%s] 没选过网站：停在「设置」页' % label, p.js('location.hash') == '#/settings', p.js('location.hash'))
+        check('[%s] 没选过网站：停在「改卷」页，先选网站' % label, p.js('location.hash') == '#/grade' and p.js("document.querySelectorAll('#g-nosite .tile').length") == 4, p.js('location.hash'))
         x, y, w, h = winapp.window_rect(app.hwnd)
         inner = p.js('[innerWidth, innerHeight]')
         check('[%s] 窗口够大（网页区不小于 960×620）' % label, inner[0] >= 960 and inner[1] >= 600, str(inner))
         time.sleep(1.0)
-        img = app.grab(os.path.join(OUT, 'first_settings.png'))
+        img = app.grab(os.path.join(OUT, 'first_grade.png'))
         check('[%s] 窗口截图有内容（不是白板）' % label, not_blank(img))
         check('[%s] 字体、图标字体都加载了' % label, p.js("document.fonts.check('16px \"Segoe Fluent Icons\"') || document.fonts.check('16px \"Segoe MDL2 Assets\"')"))
         check('[%s] 网页里没有 JS 报错' % label, not p.errors, str(p.errors[:3]))
@@ -148,20 +154,82 @@ def scenario_logs():
     check('[%s] 关窗口时“看过了”的记录存好了（4 篇，包括刚翻到就关的那篇）' % label, len(ids or []) == 4, '%s %s' % (vj, len(ids or [])))
 
 
+def scenario_grade():
+    """「改卷」页在真窗口里走一遍：放 PDF（Windows 自带的 PDF 组件在打包以后还能用）、放答案、启动、面板批一份、改过分的列出来"""
+    label = '改卷'
+    if not (port_free(8760) and port_free(8767)):
+        SKIPPED.append('8760 / 8767 端口被占着（AI 阅卷助手开着？）：「改卷」没测')
+        return
+    ai = fake_ai.FakeAI()
+    data = os.path.join(OUT, 'data_grade')
+    app = open_app('grade', ['--data', data, '--site', '阅小二', '--page', 'grade'], settings={'platform': 'haoyuejuan', 'ai': {'base': ai.base, 'key': 'sk-smoke-test-0123456789'}})
+    try:
+        if not started(app, label):
+            return
+        p = app.page
+        pdf = io.BytesIO()
+        pages = [Image.open(io.BytesIO(fake_ai.paper_image('第 %d 页' % i))) for i in (1, 2, 3)]
+        pages[0].save(pdf, 'PDF', save_all=True, append_images=pages[1:])
+        js = """(() => { const f = (b64, name, type) => new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], name, {type}); const dt = new DataTransfer(); dt.items.add(f('%s', '%s', '%s')); document.body.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})); })()"""
+        check('[%s] 「改卷」页：放题目的地方出来了' % label, p.wait("document.querySelector('#g-drop')", 8))
+        p.js(js % (base64.b64encode(pdf.getvalue()).decode(), '卷子.pdf', 'application/pdf'))
+        check('[%s] 放进来一份三页的 PDF：拆成三张图，AI 认出 5 道题' % label, p.wait("document.querySelectorAll('#g-b1 .thumb[data-f]').length === 3 && document.querySelectorAll('#g-picks .pickq').length === 5", 40), p.js("document.querySelector('#g-b1').textContent")[:200])
+        time.sleep(0.6)
+        app.grab(os.path.join(OUT, 'grade_pick.png'))
+        p.click_el('#g-picks .pickq:nth-child(2)')
+        p.click_el('#g-pick')
+        check('[%s] 选了 17 题：题目抄好了' % label, p.wait("document.querySelector('#g-text') && document.querySelector('#g-text').value.includes('盛泽镇')", 15))
+        p.js(js % (base64.b64encode(fake_ai.paper_image('答案')).decode(), '答案.png', 'image/png'))
+        check('[%s] 粘贴答案：整理成给分表，合计一致' % label, p.wait("document.querySelector('#g-total') && document.querySelector('#g-total').textContent.includes('和满分一致')", 15), p.js("document.querySelector('#g-b2').textContent")[:200])
+        time.sleep(0.6)
+        app.grab(os.path.join(OUT, 'grade_table.png'))
+        p.click_el('#g-start')
+        check('[%s] 启动' % label, p.wait("document.querySelector('#g-live')", 10) and not port_free(8767))
+
+        def op(**kw):
+            req = urllib.request.Request('http://127.0.0.1:8767/log', data=json.dumps(kw).encode(), headers={'Content-Type': 'application/json', 'Origin': 'https://www.haoyuejuan.com'})
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=40) as r:
+                return json.loads(r.read())
+        js_text = urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8767/grader.js', timeout=5).read().decode('utf-8')
+        check('[%s] 网页要的面板脚本是完整的' % label, '__yjPanel' in js_text and 'hyg-root' in js_text and '阅小二' in js_text and len(js_text) > 40000, len(js_text))
+        r = op(op='page', block='17', full=12)
+        check('[%s] 面板连上：告诉它用哪道题' % label, r['q'] and r['q']['label'] == '17 题' and p.wait("document.querySelector('#g-live:not(.wait)')", 5), r)
+        qid = r['q']['id']
+        ai.grades = [[4, 6]]
+        r = op(op='grade', qid=qid, paper='S1', images=[fake_ai.data_url(fake_ai.paper_image('作答'))], wait=20)
+        check('[%s] 批一份：AI 给 10 分' % label, r['state'] == 'done' and r['result']['score'] == 10, r)
+        op(op='save', qid=qid, paper='S1', code='20260001', mode='semi')
+        op(op='final', qid=qid, paper='S1', score=4)
+        check('[%s] 老师改成 4 分：列在「你改过分的」里' % label, p.wait("document.querySelectorAll('#g-changed .chg-r').length === 1", 6))
+        p.js("document.querySelector('#g-changed').scrollIntoView({block: 'center'})")
+        check('[%s] 答题图的小图显示出来了' % label, p.wait("(i => i && i.complete && i.naturalWidth > 0)(document.querySelector('#g-changed .pic img'))", 6))
+        time.sleep(0.5)
+        app.grab(os.path.join(OUT, 'grade_changed.png'))
+        check('[%s] 网页里没有 JS 报错' % label, not p.errors, str(p.errors[:3]))
+    finally:
+        ok, _ = app.close()
+        if not ok:
+            app.kill()
+        ai.stop()
+    log = run_log(data)
+    check('[%s] 题目、答题图、日志都存在这台电脑的阅卷记录里' % label, os.path.isdir(os.path.join(data, '题目')) and os.path.isfile(os.path.join(data, '阅小二', 'haoyuejuan_log.jsonl')) and len(os.listdir(os.path.join(data, '阅小二', 'haoyuejuan_images'))) == 1)
+    check('[%s] 运行记录里没有 Traceback、没有 Key' % label, 'Traceback' not in log and 'sk-smoke' not in log, log[-500:])
+
+
 def scenario_running():
     label = '服务运行中关窗口'
     if not (port_free(8760) and port_free(8767)):
         SKIPPED.append('8760 / 8767 端口被占着（AI 阅卷助手开着？）：「运行中关窗口要确认」没测')
         return
     data = os.path.join(OUT, 'data_run')
-    app = open_app('run', ['--data', data, '--site', '阅小二', '--start', '--page', 'service'],
+    app = open_app('run', ['--data', data, '--site', '阅小二', '--start', '--page', 'grade'],
                    settings={'platform': 'haoyuejuan', 'ai': {'base': 'http://127.0.0.1:9', 'key': 'sk-smoke-test-0123456789'}})
     try:
         if not started(app, label):
             return
         p = app.page
         check('[%s] --start：阅小二服务起来了，界面显示运行中' % label,
-              p.wait("document.querySelector('#svc-chip') && document.querySelector('#svc-chip').textContent === '运行中'", 30) and not port_free(8767))
+              p.wait("window.yj && yj.state && yj.state.services.haoyuejuan.state === 'on'", 30) and not port_free(8767))
         time.sleep(0.5)
         app.grab(os.path.join(OUT, 'running.png'))
         app.post_close()
@@ -193,15 +261,15 @@ def ebwebview_leftovers():
 def unpack_dirs():
     """单个 exe 打开时解压到 %TEMP%\\_MEI… 的文件夹（强制结束时会留下，约 60 MB）"""
     t = tempfile.gettempdir()
-    return {n for n in os.listdir(t) if n.startswith('_MEI') and os.path.isfile(os.path.join(t, n, 'assets', 'ai_grader.js'))}
+    return {n for n in os.listdir(t) if n.startswith('_MEI') and os.path.isfile(os.path.join(t, n, 'assets', 'panel', 'core.js'))}
 
 
 RUN_SETTINGS = {'platform': 'haoyuejuan', 'ai': {'base': 'http://127.0.0.1:9', 'key': 'sk-smoke-test-0123456789'}}
 
 
 def open_running(tag, label):
-    app = open_app(tag, ['--data', os.path.join(OUT, 'data_' + tag), '--site', '阅小二', '--start', '--page', 'service'], settings=RUN_SETTINGS)
-    ok = started(app, label) and check('[%s] 服务起来了' % label, app.page.wait("document.querySelector('#svc-chip') && document.querySelector('#svc-chip').textContent === '运行中'", 30))
+    app = open_app(tag, ['--data', os.path.join(OUT, 'data_' + tag), '--site', '阅小二', '--start', '--page', 'grade'], settings=RUN_SETTINGS)
+    ok = started(app, label) and check('[%s] 服务起来了' % label, app.page.wait("window.yj && yj.state && yj.state.services.haoyuejuan.state === 'on'", 30))
     return app, ok
 
 
@@ -227,7 +295,7 @@ def scenario_session_end():
         r = app.send(END, 0)      # 别的程序把关机取消了
         time.sleep(0.5)
         check('[%s] 关机被取消：软件还好好的，服务还在运行' % label, app.alive() and not port_free(8767) and not port_free(8760)
-              and p.js("document.querySelector('#svc-chip').textContent") == '运行中', r)
+              and p.js("window.yj && yj.state && yj.state.services.haoyuejuan.state === 'on'"), r)
         time.sleep(10.5)
         app.post_close()
         check('[%s] 关机取消以后点叉：照常先问一声' % label, modal_shown(p, 5))
@@ -263,7 +331,7 @@ def scenario_crash():
             pass
         time.sleep(1.5)
         back = app.reattach(120)                           # 浏览器内核崩溃时要先写一份转储，写完软件才收到通知：一般一秒多，偶尔要几十秒
-        check('[%s] 显示界面的进程崩了：自动重新加载，界面回来了' % label, back and app.page.wait("document.querySelector('#svc-chip') && document.querySelector('#svc-chip').textContent === '运行中'", 15))
+        check('[%s] 显示界面的进程崩了：自动重新加载，界面回来了' % label, back and app.page.wait("window.yj && yj.state && yj.state.services.haoyuejuan.state === 'on'", 15))
         check('[%s] 崩溃的时候服务一直在运行' % label, not port_free(8767))
         check('[%s] 没有弹出多余的消息框' % label, app.message_box(1) is None)
         check('[%s] 运行记录里记了一笔' % label, '网页进程出了问题' in run_log(os.path.join(OUT, 'data_crash')))
@@ -463,7 +531,7 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
     print('测的是：%s' % ('源码 app.py' if SOURCE else EXE))
-    for f in (scenario_first_run, scenario_logs, scenario_running, scenario_session_end, scenario_crash, scenario_reopen, scenario_double_launch, scenario_data_dir, scenario_dark_title):
+    for f in (scenario_first_run, scenario_logs, scenario_grade, scenario_running, scenario_session_end, scenario_crash, scenario_reopen, scenario_double_launch, scenario_data_dir, scenario_dark_title):
         if not ONLY or f.__name__[len('scenario_'):] in ONLY:
             f()
     check('你自己开着的软件窗口没被动', all(winapp.user32.IsWindow(h) for h in others))

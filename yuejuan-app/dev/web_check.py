@@ -6,7 +6,7 @@ r"""
 用法（要在 PowerShell 里跑）：python -X utf8 dev\web_check.py [--only live,lightbox]      --only 只跑某几组
   · 截图在 %TEMP%\yj_web_check\out\；最后一行是"全部通过"或失败项数。
   · 不碰你的浏览器、设置、阅卷记录和剪贴板；不弹浏览器、不开资源管理器（都换成记录下来的假动作）；AI 用的是本机的假中转站。
-  · 联络站用测试自己的端口 8793。8765~8769 要空着才测「启动服务」那几项（软件开着就跳过，最后会写明）。
+  · 联络站用测试自己的端口 8793，四个网站的服务用 18765～18769：软件开着也能测。「改卷」页另有一套更细的：grade_check.py。
 """
 import json
 import os
@@ -204,7 +204,7 @@ def test_live(ui, env):
     check('[边阅卷边看] 列表里眼前看到的还是那几行（不跳走）', top_row == top_row2, '%s -> %s' % (top_row, top_row2))
     check('[边阅卷边看] 选中的文字还选着', before[2] and after[2] == before[2], '%r -> %r' % (before[2][:20], after[2][:20]))
     check('[边阅卷边看] 原卷图、列表行、评语、给分项都没有重画（不会闪）', same == [True] * 4, same)
-    check('[边阅卷边看] 列表往下滚着时，上面多了新的：出现“1 篇新的”提示', ui.has_class('#lg-fresh', 'show') and ui.text('#lg-fresh') == '1 篇新的', ui.text('#lg-fresh'))
+    check('[边阅卷边看] 列表往下滚着时，上面多了新的：出现“1 份新的”提示', ui.has_class('#lg-fresh', 'show') and ui.text('#lg-fresh') == '1 份新的', ui.text('#lg-fresh'))
     ui.shot('live_fresh')
     ui.click('#lg-fresh')
     check('[边阅卷边看] 点它：滚回最上面，提示收起', ui.wait("document.querySelector('#lg-rows').scrollTop < 5 && !document.querySelector('#lg-fresh.show')", 3))
@@ -499,24 +499,24 @@ def test_clicks_and_keys(ui, env):
     """按钮按下慢一点、Tab、回车、右键、拖文件、中键"""
     b = ui.b
     pick(ui, 'haoyuejuan')
-    ui.go('service')
+    ui.go('grade')
     write_fake_edge({})
     with env.hub.lock:
-        env.hub.seen.clear()                # 扩展没装：清单里那一步带着「去处理 ›」链接
+        env.hub.seen.clear()                # 扩展没装：「改卷」页上面的横条里有「装浏览器扩展」
     env.core.recheck_ext()
-    check('（前提）清单里有「去处理」链接', ui.wait("document.querySelector('#svc-steps a.link')", 10))
-    if ui.count('#svc-steps a.link'):
-        c = b.center('#svc-steps a.link')
+    check('（前提）上面的横条里有「装浏览器扩展」', ui.wait("document.querySelector('#g-need-ext')", 10))
+    if ui.count('#g-need-ext'):
+        c = b.center('#g-need-ext')
         b.mouse('mouseMoved', c[0], c[1], button='none', clicks=0)
         b.mouse('mousePressed', c[0], c[1])
         time.sleep(1.4)                     # 期间界面至少刷新了一次
         b.mouse('mouseReleased', c[0], c[1])
-        check('[点按] 清单里的链接：按住一秒多再松开，点击照样算', ui.wait("location.hash !== '#/service'", 3), ui.js('location.hash'))
+        check('[点按] 横条里的按钮：按住一秒多再松开，点击照样算', ui.wait("location.hash !== '#/grade'", 3), ui.js('location.hash'))
     ui.go('settings')
-    ui.js("window.__n = [document.querySelector('#site-note a'), document.querySelector('#ai-save span'), document.querySelector('#svc-btn span'), document.querySelector('#svc-steps li').firstChild]")
+    ui.js("window.__n = [document.querySelector('#site-note a'), document.querySelector('#ai-save span'), document.querySelector('#g-site .avatar'), document.querySelector('#g-drop')]")
     time.sleep(2.2)
     check('[点按] 没有变化时，界面上的元素一直是同一个（刷新状态不重画）',
-          ui.js("[document.querySelector('#site-note a'), document.querySelector('#ai-save span'), document.querySelector('#svc-btn span'), document.querySelector('#svc-steps li').firstChild].every((x, i) => x && x === __n[i])"))
+          ui.js("[document.querySelector('#site-note a'), document.querySelector('#ai-save span'), document.querySelector('#g-site .avatar'), document.querySelector('#g-drop')].every((x, i) => x && x === __n[i])"))
 
     # 对话框的键盘
     def ask(focus, key):
@@ -578,16 +578,17 @@ def test_clicks_and_keys(ui, env):
     ui.fill('#ai-model', '')
     core.say('右键测试第一行')
     core.say('右键测试第二行')
-    ui.go('service')
-    ui.wait("document.querySelector('#svc-log').textContent.includes('右键测试第二行')", 4)
-    ui.js("(() => { const l = [...document.querySelectorAll('#svc-log .l')].slice(-2); const r = document.createRange(); r.setStart(l[0].firstChild.firstChild, 0); r.setEnd(l[1].lastChild.firstChild, 5); getSelection().removeAllRanges(); getSelection().addRange(r); l[1].scrollIntoView(); })()")
-    rclick('#svc-log .l:last-child .m', 12)
+    ui.go('grade')
+    ui.js("document.querySelector('#g-run').classList.add('open')")
+    ui.wait("document.querySelector('#run-log').textContent.includes('右键测试第二行')", 4)
+    ui.js("(() => { const l = [...document.querySelectorAll('#run-log .l')].slice(-2); const r = document.createRange(); r.setStart(l[0].firstChild.firstChild, 0); r.setEnd(l[1].lastChild.firstChild, 5); getSelection().removeAllRanges(); getSelection().addRange(r); l[1].scrollIntoView(); })()")
+    rclick('#run-log .l:last-child .m', 12)
     ui.click_text('.ctxmenu', '复制')
     until(lambda: '右键测试' in H.CLIP['text'])
     lines = H.CLIP['text'].split('\n')
     check('[右键] 复制运行记录：一条一行', len(lines) == 2 and lines[0].endswith('右键测试第一行') and '系统' in lines[1], H.CLIP['text'])
     ui.js("getSelection().removeAllRanges()")
-    rclick('#page-service h1')
+    rclick('#page-grade h1')
     check('[右键] 没有可复制的地方：什么也不弹', not ui.js("!!document.querySelector('.ctxmenu')"))
 
     # 拖文件、中键、Ctrl + 点
@@ -598,6 +599,10 @@ def test_clicks_and_keys(ui, env):
         time.sleep(0.05)
     time.sleep(0.5)
     check('[拖文件] 把文件拖进窗口：界面不会被换掉', ui.js('location.href').startswith('http://127.0.0.1') and ui.js("!!document.querySelector('#nav')"))
+    check('[拖文件] 刚拖进来就松手：也当成放题目，不会在新窗口里打开那个文件', until(lambda: env.core.desk.store.all('d-'), 4) and not any('drop.txt' in t['url'] for t in b.send('Target.getTargets')['targetInfos']))
+    time.sleep(0.5)
+    for o in env.core.desk.store.all(''):
+        env.core.desk.remove(o['id'])
     n_targets = len(b.send('Target.getTargets')['targetInfos'])
     c3 = b.center('#nav a[data-page=logs]')
     b.mouse('mousePressed', c3[0], c3[1], button='middle')
@@ -606,7 +611,7 @@ def test_clicks_and_keys(ui, env):
     b.mouse('mouseReleased', c3[0], c3[1], modifiers=2)
     time.sleep(0.6)
     check('[链接] 中键、Ctrl + 点导航：不会另开一个浏览器窗口', len(b.send('Target.getTargets')['targetInfos']) == n_targets)
-    ui.go('service')
+    ui.go('grade')
 
 
 def test_settings_edges(ui, env, relay):
@@ -768,63 +773,66 @@ def test_settings_race(ui, env):
 
 # =====================================================================
 def test_first_run(ui, env):
-    check('界面起来了：取到 boot、四个页面都建好了', ui.wait("window.yj && yj.boot && document.querySelector('#page-settings .tile') && document.querySelector('#lg-rows')", 15))
+    check('界面起来了：取到 boot、四个页面都建好了', ui.wait("window.yj && yj.boot && document.querySelector('#page-settings .tile') && document.querySelector('#lg-rows') && document.querySelector('#page-grade .tile')", 15))
     check('左上角和「关于」里的图标都显示出来了', ui.wait("[...document.querySelectorAll('.brand img, .about img')].filter(i => i.complete && i.naturalWidth > 0).length === 2", 5))
-    check('首次使用：自动停在「设置」页', ui.js('location.hash') == '#/settings' and ui.has_class('#nav a[data-page=settings]', 'active'), ui.js('location.hash'))
+    check('首次使用：停在「改卷」页，先选一个阅卷网站', ui.js('location.hash') == '#/grade' and ui.has_class('#nav a[data-page=grade]', 'active') and '先选一个阅卷网站' in ui.text('#g-nosite') and ui.count('#g-nosite .tile') == 4, ui.text('#g-nosite'))
+    check('首次使用：还没选网站，放题目那三步不出来，右上角也没有网站', not ui.visible('#g-drop') and not ui.visible('#g-site'))
+    ui.shot('first_grade')
+    ui.go('settings')
     check('首次使用：四个网站都没选中', ui.count('#page-settings .tile.selected') == 0 and ui.count('#page-settings .tile') == 4)
     check('首次使用：网站下面有琥珀色提示', ui.has_class('#site-note', 'warn') and '首次使用' in ui.text('#site-note'), ui.text('#site-note'))
     check('首次使用：左下角写“还没选阅卷网站”，「设置」旁边有琥珀色点',
           ui.text('#ss-t') == '还没选阅卷网站' and ui.has_class('#nav a[data-page=settings] .badge-dot', 'warn'), ui.text('#ss-t'))
     ui.shot('first_settings')
-    ui.go('service')
-    check('首次使用：服务页是“还没有选择阅卷网站”的提示卡和「去选择」按钮', ui.visible('#svc-pick') and '还没有选择阅卷网站' in ui.text('#page-service'))
-    ui.shot('first_service')
-    ui.click('#svc-pick')
-    check('点「去选择」：回到设置页', ui.wait("location.hash === '#/settings'", 3))
     ui.go('logs')
     check('首次使用：日志页是“还没有选择阅卷网站”的空状态', ui.visible('#lg-empty') and '还没有选择阅卷网站' in ui.text('#lg-empty') and not ui.visible('#lg-rows'))
     ui.shot('first_logs')
 
 
 def test_pick_site(ui, env):
-    ui.go('settings')
-    ui.click('#page-settings .tile[data-key=haoyuejuan]')
-    check('点「阅小二」：立即选中、写进设置文件',
-          ui.wait("document.querySelector('#page-settings .tile[data-key=haoyuejuan].selected')", 4) and settings_file().get('platform') == 'haoyuejuan'
-          and env.core.site == 'haoyuejuan', str(settings_file()))
-    check('只有阅小二是选中的', ui.count('#page-settings .tile.selected') == 1)
-    check('网站下面变成绿色“已选择「阅小二」”', ui.wait("document.querySelector('#site-note.ok') && document.querySelector('#site-note').textContent.includes('已选择「阅小二」')", 3),
-          ui.text('#site-note'))
+    ui.go('grade')
+    ui.click('#g-nosite .tile[data-key=haoyuejuan]')
+    check('在「改卷」页点「阅小二」：立即选中、写进设置文件', ui.wait("document.querySelector('#g-drop') && document.querySelector('#g-drop').getBoundingClientRect().height > 100", 4)
+          and settings_file().get('platform') == 'haoyuejuan' and env.core.site == 'haoyuejuan', str(settings_file()))
+    check('出来三步：放题目、放答案、开始阅卷；右上角是阅小二', ui.count('#page-grade .fs') == 3 and '阅小二' in ui.text('#g-site') and not ui.visible('#g-nosite'), ui.text('#g-site'))
     check('左下角变成“阅小二 · 服务未启动”', ui.wait("document.querySelector('#ss-t').textContent === '阅小二'", 3) and ui.text('#ss-s') == '服务未启动', ui.text('#ss-s'))
+    check('上面的横条：还差 AI 接口、浏览器扩展两步', ui.wait("document.querySelector('#g-need-key') && document.querySelector('#g-need-ext')", 6) and '还差 2 步' in ui.text('#g-need'), ui.text('#g-need'))
+    ui.shot('grade_picked')
+    ui.click('#g-need-key')
+    check('点「填 AI 接口」：跳到设置页，光标在 API Key 框里', ui.wait("location.hash === '#/settings' && document.activeElement && document.activeElement.id === 'ai-key'", 4), ui.js('document.activeElement && document.activeElement.id'))
+    check('设置页：只有阅小二是选中的，写着“已选择「阅小二」”', ui.count('#page-settings .tile.selected') == 1 and ui.has_class('#page-settings .tile[data-key=haoyuejuan]', 'selected') and '已选择「阅小二」' in ui.text('#site-note'), ui.text('#site-note'))
     ui.shot('settings_picked')
-    ui.go('service')
-    check('服务页：大卡片是阅小二、“未启动”、按钮「启动」',
-          '阅小二' in ui.text('#page-service .hero') and ui.text('#svc-chip') == '未启动' and ui.text('#svc-btn') == '启动', ui.text('#page-service .hero'))
-    steps = ui.js("[...document.querySelectorAll('#svc-steps li')].map(li => li.dataset.key + ':' + li.querySelector('.step-no').className)")
-    check('「开始阅卷前」四步：AI 接口还没填、扩展要处理、启动、打开网页', steps and len(steps) == 4 and steps[0].startswith('key:') and 'warn' in steps[0]
-          and steps[1].startswith('ext:') and 'warn' in steps[1], str(steps))
-    ui.shot('service_haoyuejuan')
-    ui.click('#svc-btn')
-    check('AI 接口还没填就点「启动」：写着需要设置，按钮变「去设置」', ui.wait("document.querySelector('#svc-chip').textContent === '需要设置' && document.querySelector('#svc-btn').textContent === '去设置'", 10)
-          and port_free(8767), ui.text('#svc-chip'))
-    ui.click('#svc-btn')
-    check('点「去设置」：跳到设置页，光标在 API Key 框里', ui.wait("location.hash === '#/settings' && document.activeElement && document.activeElement.id === 'ai-key'", 4), ui.js('document.activeElement && document.activeElement.id'))
+    ui.js("document.querySelector('#site-note a').click()")
+    check('点「去「改卷」页放题目」：回到改卷页', ui.wait("location.hash === '#/grade'", 3))
     core.update_settings(lambda d: d.update(ai={'key': 'sk-' + 'q' * 20}))      # 有 Key、没地址（比如从别的版本换过来的）
-    ui.go('service')
-    check('有 Key、没有接口地址：清单里写“还差接口地址”', ui.wait("document.querySelector('#svc-steps li').textContent.includes('还差接口地址')", 4), ui.text('#svc-steps'))
-    ui.click('#svc-btn')
-    check('点「去设置」：光标在接口地址框里', ui.wait("location.hash === '#/settings' && document.activeElement && document.activeElement.id === 'ai-base'", 4), ui.js('document.activeElement && document.activeElement.id'))
+    check('有 Key、没有接口地址：横条里写“还差接口地址”', ui.wait("document.querySelector('#g-need').textContent.includes('还差接口地址')", 4), ui.text('#g-need'))
+    ui.click('#g-need-key')
+    check('点「填接口地址」：光标在接口地址框里', ui.wait("location.hash === '#/settings' && document.activeElement && document.activeElement.id === 'ai-base'", 4), ui.js('document.activeElement && document.activeElement.id'))
     core.update_settings(lambda d: d.update(ai={'base': 'https://api.example.com', 'key_enc': 'AAAA'}))     # 从别的电脑拷来的设置：解不开
     check('存着的 Key 在这台电脑上解不开：写明要重新填一次', ui.wait("document.querySelector('#ai-hint').textContent.includes('解不开')", 4) and ui.has_class('#ai-hint', 'warn'), ui.text('#ai-hint'))
+    ui.go('grade')
+    check('…横条里也写要重新填', ui.wait("document.querySelector('#g-need').textContent.includes('要重新填')", 4), ui.text('#g-need'))
     core.update_settings(lambda d: (d.pop('ai'), d)[1])
-    env.core.runners_by_key['haoyuejuan'].state = 'off'
-    ui.go('service')
+    # 右上角换网站
+    ui.click('#g-site')
+    check('右上角的网站：点开是四个网站的小菜单', ui.wait("document.querySelectorAll('.pop .pop-i').length === 4", 2) and ui.has_class('.pop .pop-i:nth-child(3)', 'on'), ui.text('.pop'))
+    ui.b.key('Escape')
+    check('…Esc 收起来', ui.wait("!document.querySelector('.pop')", 2))
+    ui.click('#g-site')
+    ui.b.click(700, 600)
+    check('…点别处也收起来', ui.wait("!document.querySelector('.pop')", 2))
+    ui.click('#g-site')
+    ui.click('.pop .pop-i:nth-child(2)')
+    check('…点智学网：换过去', ui.wait("document.querySelector('#g-site').textContent.includes('智学网')", 4) and env.core.site == 'zhixue')
+    ui.click('#g-site')
+    ui.click('.pop .pop-i:nth-child(3)')
+    check('…再换回阅小二', ui.wait("document.querySelector('#g-site').textContent.includes('阅小二')", 4) and env.core.site == 'haoyuejuan')
 
 
 def test_logs(ui, env):
     c = env.core
     ui.go('logs')
-    check('日志页：阅小二 646 篇，统计行写着最低最高分', ui.wait("document.querySelectorAll('#lg-rows .row').length === 646", 8) and '共 646 篇' in ui.text('#lg-stats')
+    check('日志页：阅小二 646 篇，统计行写着最低最高分', ui.wait("document.querySelectorAll('#lg-rows .row').length === 646", 8) and '共 646 份' in ui.text('#lg-stats')
           and '最高' in ui.text('#lg-stats'), ui.text('#lg-stats'))
     check('日志页：空状态卡片藏起来了', not ui.visible('#lg-empty'))
     recs = c.store.records('haoyuejuan')
@@ -910,6 +918,8 @@ def test_logs(ui, env):
 
     # 看大图
     ui.b.key('Home')
+    ui.wait("document.querySelector('#lg-pos').textContent.startsWith('1 / ') && document.querySelector('#lg-title').textContent.includes(%s)" % json.dumps(recs[0]['code']), 4)
+    time.sleep(0.4)
     ui.logs_ready()
     ui.click('#lg-pages img')
     check('点原卷：打开大图', ui.wait("document.querySelector('.lightbox img') && document.querySelector('.lightbox img').complete", 4))
@@ -1197,7 +1207,7 @@ def test_clean(ui, env):
         return ui.wait("document.querySelectorAll('#cl-sites .ck-row').length === 4 && !document.querySelector('#cl-sites .skel')", 8)
     row = lambda k: ui.text('#cl-sites .ck-row[data-key=%s]' % k)   # noqa: E731
     disabled = lambda: ui.js("document.querySelector('#cl-del').disabled")   # noqa: E731
-    check('[清理] 打开：列出四个网站各有多少份、多少张图、占多大', open_clean() and '630 份' in row('zhixue') and '646 篇' in row('haoyuejuan') and '1292 张图' in row('haoyuejuan')
+    check('[清理] 打开：列出四个网站各有多少份、多少张图、占多大', open_clean() and '630 份' in row('zhixue') and '646 份' in row('haoyuejuan') and '1292 张图' in row('haoyuejuan')
           and '357 份' in row('xinjiaoyu') and 'MB' in row('zhixue'), [row(k) for k in ('xinjiaoyu', 'zhixue', 'haoyuejuan', 'ai2k12')])
     check('[清理] 一个都没选：「删除…」是灰的', disabled() is True and '先在上面点' in ui.text('#cl-sum'), ui.text('#cl-sum'))
     ui.shot('clean_open')
@@ -1278,7 +1288,7 @@ def test_clean(ui, env):
     c.runners_by_key['haoyuejuan'].state = 'on'
     try:
         open_clean()
-        check('[清理] 正在运行的网站点不了，写明先停止', ui.js("document.querySelector('#cl-sites .ck-row[data-key=haoyuejuan]').disabled") is True and '先到「服务」页停止' in row('haoyuejuan'), row('haoyuejuan'))
+        check('[清理] 正在运行的网站点不了，写明先停止', ui.js("document.querySelector('#cl-sites .ck-row[data-key=haoyuejuan]').disabled") is True and '先到「改卷」页停止' in row('haoyuejuan'), row('haoyuejuan'))
         ui.b.key('Escape')
         ui.wait("!document.querySelector('.modal')", 3)
         got = c.records_clean(['haoyuejuan'], '', True)
@@ -1320,35 +1330,34 @@ def test_clean(ui, env):
     finally:
         c._cleaning = False
     # 服务开过、停了、清理、再开：转发程序内存里还记着的那些不能又写回文件里
-    if port_free(8766):
-        z = c.runners_by_key['zhixue']
-        ai0 = core.load_settings().get('ai')
-        core.update_settings(lambda d: d.update(ai={'base': 'http://127.0.0.1:9', 'key': 'sk-' + 't' * 20}))      # 单跑这一组时前面没填过
+    z = c.runners_by_key['zhixue']
+    ai0 = core.load_settings().get('ai')
+    core.update_settings(lambda d: aiconf.to_settings(d, 'http://127.0.0.1:9', 'sk-' + 't' * 20))      # 单跑这一组时前面没填过
+    qid = c.desk.new_question('zhixue')['id']
+    c.desk.patch(qid, {'no': '17', 'full': 12, 'kind': 'points', 'text': '题目', 'rows': [{'what': '要点', 'score': 12}]})
 
-        def post(eid):
-            body = json.dumps({'id': eid, 'block': '12~14', 'time': '2026-10-01 08:00:00', 'aiScore': 5, 'finalScore': 5}).encode('utf-8')
-            OPENER.open(urllib.request.Request('http://127.0.0.1:8766/log', data=body, headers={'Content-Type': 'application/json'}), timeout=5).read()
-        z.start(H.DATA, c.changed)
-        until(lambda: z.state == 'on', 10)
-        post('old-1')
-        z.stop()
-        got = c.records_clean(['zhixue'], '', True)
-        zdir = os.path.join(H.DATA, '智学网')
-        z.start(H.DATA, c.changed)
-        until(lambda: z.state == 'on', 10)
-        n0 = z.count()
-        post('new-1')
-        z.stop()
-        c.changed()
-        text = ''.join(open(os.path.join(zdir, n), encoding='utf-8-sig').read() for n in os.listdir(zdir) if n.endswith(('.jsonl', '.csv', '.html')))
-        check('[清理] 服务停了、清理、再启动：清掉的不会又冒出来', got['ok'] and got['count'] == 1 and n0 == 0 and 'new-1' in text and 'old-1' not in text, (got, n0))
-        check('[清理] 运行记录里这个网站的旧内容也没了，留下一行“清理阅卷记录”', '清理阅卷记录：智学网' in run_log_text() and '进度' not in ''.join(
-            ln for ln in run_log_text().splitlines() if '[智学网]' in ln and 'old-1' in ln))
-        core.forget('zhixue')
-        core.update_settings(lambda d: (d.pop('ai', None), d.update(ai=ai0) if ai0 else None, d)[2])
-        c.apply_ai()
-    else:
-        SKIPPED.append('8766 端口被占着：「清理以后再启动」没测')
+    def post(paper):
+        z.service.handle({'op': 'save', 'qid': qid, 'paper': paper, 'mode': 'semi', 'final': 5})
+    z.start(c.changed)
+    until(lambda: z.state == 'on', 10)
+    post('old-1')
+    c.desk.note(qid, qid + '|old-1', '老师写的原因')
+    z.stop()
+    got = c.records_clean(['zhixue'], '', True)
+    zdir = os.path.join(H.DATA, '智学网')
+    z.start(c.changed)
+    until(lambda: z.state == 'on', 10)
+    n0 = z.count()
+    post('new-1')
+    z.stop()
+    c.changed()
+    text = ''.join(open(os.path.join(zdir, n), encoding='utf-8-sig').read() for n in os.listdir(zdir) if n.endswith(('.jsonl', '.csv', '.html')))
+    check('[清理] 服务停了、清理、再启动：清掉的不会又冒出来', got['ok'] and got['count'] == 1 and n0 == 0 and 'new-1' in text and 'old-1' not in text, (got, n0))
+    check('[清理] 题目里记着的、那几份卷子的东西（老师写的原因）也清掉了，题目本身还在', c.desk.store.get(qid) and c.desk.store.get(qid)['notes'] == {} and c.desk.store.get(qid)['rows'], c.desk.store.get(qid)['notes'])
+    check('[清理] 运行记录里这个网站的旧内容也没了，留下一行“清理阅卷记录”', '清理阅卷记录：智学网' in run_log_text())
+    c.desk.remove(qid)
+    c.desk.records('zhixue').forget()
+    core.update_settings(lambda d: (d.pop('ai', None), d.update(ai=ai0) if ai0 else None, d)[2])
     os.remove(mine)
     H.seed()
 
@@ -1390,39 +1399,53 @@ def test_ext(ui, env):
     hello(env)
     ui.click('#ext-recheck')
     ui.wait("document.querySelector('#ext-banner.ok')", 6)
-    ui.go('service')
-    steps = ui.js("[...document.querySelectorAll('#svc-steps li')].map(li => li.textContent)")
-    check('服务页清单：扩展这一步变成“运行正常（Edge）”', steps and '运行正常（Edge）' in steps[1], str(steps))
+    ui.go('grade')
+    check('「改卷」页：扩展好了，横条里不再催装扩展', ui.wait("!document.querySelector('#g-need-ext')", 5), ui.text('#g-need'))
 
 
 def test_run_log(ui, env):
-    ui.go('service')
+    ui.go('grade')
     core.say('测试：运行记录里的一行 ABC123')
-    check('后台写一行运行记录：服务页马上看得到', ui.wait("document.querySelector('#svc-log').textContent.includes('ABC123')", 4))
-    core.emit('阅小二', '测试：失败了一次 DEF456，文件在 %s' % os.path.join(H.DATA, '阅小二'))   # 转发程序的输出
-    check('转发程序出错的那行是红色、来源写“阅小二”；路径里的阅卷记录文件夹写成“阅卷记录”', ui.wait("[...document.querySelectorAll('#svc-log .l.err')].some(l => l.textContent.includes('DEF456'))", 4)
-          and H.DATA not in ui.text('#svc-log'), ui.text('#svc-log')[-200:])
-    ui.shot('service_runlog')
-    ui.click('#svc-clear')
-    check('点「清空」：运行记录清空', ui.wait("!document.querySelector('#svc-log').textContent.includes('ABC123')", 3) and not core.LOG.since(0)[0])
+    check('后台写一行运行记录：「改卷」页底下马上看得到最近一行', ui.wait("document.querySelector('#g-run .last').textContent.includes('ABC123')", 4), ui.text('#g-run .last'))
+    check('平时收着，只露一行', not ui.visible('#run-log'))
+    ui.click('#g-run h3')
+    check('点一下：展开', ui.wait("document.querySelector('#g-run').classList.contains('open')", 2) and ui.visible('#run-log') and 'ABC123' in ui.text('#run-log'))
+    core.emit('阅小二', '测试：失败了一次 DEF456，文件在 %s' % os.path.join(H.DATA, '阅小二'))   # 网站服务的输出
+    check('出错的那行是红色、来源写“阅小二”；路径里的阅卷记录文件夹写成“阅卷记录”', ui.wait("[...document.querySelectorAll('#run-log .l.err')].some(l => l.textContent.includes('DEF456'))", 4)
+          and H.DATA not in ui.text('#run-log'), ui.text('#run-log')[-200:])
+    ui.shot('grade_runlog')
+    ui.click('#run-clear')
+    check('点「清空」：运行记录清空', ui.wait("!document.querySelector('#run-log').textContent.includes('ABC123')", 3) and not core.LOG.since(0)[0])
+    ui.click('#g-run h3')
+    check('再点一下：收起来', ui.wait("!document.querySelector('#g-run').classList.contains('open')", 2))
 
 
 def test_service(ui, env):
     c = env.core
     port = core.PLATFORM_BY_KEY['haoyuejuan']['port']
-    if not all(port_free(p) for p in (8765, 8766, 8767, 8769)):
-        SKIPPED.append('8765~8769 有端口被占着（AI 阅卷助手 开着？）：启动 / 停止 / 换网站 / 替换旧程序这几项没测')
-        return
-    ui.go('settings')
-    ui.click('#page-settings .tile[data-key=haoyuejuan]')
-    ui.wait("document.querySelector('#page-settings .tile[data-key=haoyuejuan].selected')", 3)
-    ui.go('service')
-    ui.click('#svc-btn')
-    check('点「启动」：阅小二服务起来了（运行中、按钮变「停止」、左下角绿点）',
-          ui.wait("document.querySelector('#svc-chip').textContent === '运行中' && document.querySelector('#svc-btn').textContent === '停止'", 10)
-          and ui.has_class('#ss-dot', 'on') and '运行中' in ui.text('#ss-s'), ui.text('#svc-chip'))
-    check('8767 端口上真的是阅小二的转发程序', core.probe_proxy(port) is not None)
-    ui.shot('service_running')
+    pick(ui, 'haoyuejuan')
+    qs = {k: c.desk.new_question(k)['id'] for k in ('haoyuejuan', 'zhixue')}
+    for q in qs.values():
+        c.desk.patch(q, {'no': '17', 'full': 12, 'kind': 'points', 'text': '题目', 'rows': [{'what': '要点', 'score': 12, 'partial': True}]})
+    core.update_settings(lambda d: (d.pop('ai', None), d)[1])
+    ui.go('grade')
+    ui.wait("document.querySelector('#g-start')", 6)
+    ui.click('#g-start')
+    check('AI 接口还没填就点「启动」：不启动，去设置页，光标在 Key 框里', ui.wait("location.hash === '#/settings' && document.activeElement && document.activeElement.id === 'ai-key'", 8) and port_free(port), ui.js('location.hash'))
+    core.update_settings(lambda d: aiconf.to_settings(d, 'http://127.0.0.1:9', 'sk-' + 't' * 20))
+    ui.go('grade')
+    ui.wait("document.querySelector('#g-start') && !document.querySelector('#g-start').classList.contains('loading')", 6)
+    ui.click('#g-start')
+    check('点「启动」：阅小二服务起来了（写着等你打开阅卷网页、有「停止」、左下角绿点）',
+          ui.wait("document.querySelector('#g-live') && document.querySelector('#g-stop')", 10)
+          and ui.has_class('#ss-dot', 'on') and '运行中' in ui.text('#ss-s') and '等你打开' in ui.text('#g-live'), ui.text('#g-live'))
+    check('端口上真的是阅小二的服务', core.probe_proxy(port) is not None)
+    n = len(H.CALLS['startfile'])
+    ui.click('#g-open')
+    check('点「打开阅小二」：用默认浏览器打开它的网站', until(lambda: len(H.CALLS['startfile']) == n + 1) and 'haoyuejuan' in H.CALLS['startfile'][-1], H.CALLS['startfile'][-1:])
+    c.runners_by_key['haoyuejuan'].service.handle({'op': 'page', 'block': '23写作', 'full': 12})
+    check('网页上的面板连上来：变成“正在阅小二上批 17 题”', ui.wait("document.querySelector('#g-live').textContent.includes('正在阅小二上批 17 题')", 4), ui.text('#g-live'))
+    ui.shot('grade_running')
     ui.js("void window.yjAskClose()")
     check('关窗口时还在阅卷：先问“要关闭软件吗？”，按钮「关闭」「继续阅卷」', ui.wait("document.querySelector('.modal')", 3) and '要关闭软件吗' in ui.modal()
           and '继续阅卷' in ui.modal(), ui.modal())
@@ -1440,7 +1463,6 @@ def test_service(ui, env):
     check('按 Esc：只关掉上面这个，「选择模型」还开着', ui.wait("document.querySelectorAll('.modal').length === 1", 2) and ui.js("!!document.querySelector('.picker')") and c.runners_by_key['haoyuejuan'].state == 'on')
     ui.b.key('Escape')
     ui.wait("!document.querySelector('.modal')", 2)
-    ui.go('service')
     # 运行中换网站
     ui.go('settings')
     ui.click('#page-settings .tile[data-key=zhixue]')
@@ -1467,23 +1489,23 @@ def test_service(ui, env):
         end = time.time() + 8
         while core.probe_proxy(zport) is None and time.time() < end:
             time.sleep(0.2)
-        ui.go('service')
-        ui.click('#svc-btn')
-        check('智学网端口被旧的转发程序占着：卡片写“被旧程序占用”，按钮「替换并启动」',
-              ui.wait("document.querySelector('#svc-btn').textContent === '替换并启动'", 10) and '旧程序' in ui.text('#svc-chip'), ui.text('#svc-chip'))
-        ui.shot('service_stale')
-        ui.click('#svc-btn')
+        ui.go('grade')
+        ui.wait("document.querySelector('#g-start') || document.querySelector('#g-stale')", 6)
+        if not ui.count('#g-stale'):
+            ui.click('#g-start')
+        check('智学网端口被旧的转发程序占着：写明，按钮「替换并启动」', ui.wait("document.querySelector('#g-stale')", 10) and '旧程序' in ui.text('#g-b3') and '替换并启动' in ui.text('#g-stale'), ui.text('#g-b3'))
+        ui.shot('grade_stale')
+        ui.click('#g-stale')
         check('点「替换并启动」：先问一声，写明它用的是自己的 Key', ui.wait("document.querySelector('.modal')", 6) and '替换旧的转发程序' in ui.modal()
               and '自己带的 API Key' in ui.modal(), ui.modal())
         ui.modal_click('关掉并启动')
-        check('确认后：旧程序被关掉，换成软件自带的服务（运行中）', ui.wait("document.querySelector('#svc-chip').textContent === '运行中'", 15)
-              and stub.poll() is not None, ui.text('#svc-chip'))
+        check('确认后：旧程序被关掉，换成软件自带的服务（运行中）', ui.wait("document.querySelector('#g-live')", 15) and stub.poll() is not None, ui.text('#g-b3'))
     finally:
         if stub.poll() is None:
             stub.kill()
             stub.wait(5)
-    ui.click('#svc-btn')
-    check('点「停止」：停了', ui.wait("document.querySelector('#svc-chip').textContent === '未启动'", 6) and core.probe_proxy(zport) is None)
+    ui.click('#g-stop')
+    check('点「停止」：停了', ui.wait("document.querySelector('#g-start') && !document.querySelector('#g-live')", 6) and core.probe_proxy(zport) is None)
 
     def open_stub():
         s = subprocess.Popen([sys.executable, '-c', stub_code], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
@@ -1493,22 +1515,24 @@ def test_service(ui, env):
     stub = open_stub()
     other = None
     try:
-        ui.click('#svc-btn')
-        ui.wait("document.querySelector('#svc-btn').textContent === '替换并启动'", 10)
-        ui.click('#svc-btn')
+        if not ui.count('#g-stale'):
+            ui.click('#g-start')
+        ui.wait("document.querySelector('#g-stale')", 10)
+        ui.click('#g-stale')
         ui.wait("document.querySelector('.modal')", 6)
         stub.kill()
         stub.wait(5)
         until(lambda: core.probe_proxy(zport) is None, 6)
         ui.click_text('.modal-back .modal .m-foot', '关掉并启动')
-        check('问的时候旧程序自己退出了：确认后直接启动（运行中）', ui.wait("document.querySelector('#svc-chip').textContent === '运行中'", 15) and not ui.visible('.modal'), ui.text('#svc-chip'))
-        ui.click('#svc-btn')
-        ui.wait("document.querySelector('#svc-chip').textContent === '未启动'", 6)
+        check('问的时候旧程序自己退出了：确认后直接启动（运行中）', ui.wait("document.querySelector('#g-live')", 15) and not ui.visible('.modal'), ui.text('#g-b3'))
+        ui.click('#g-stop')
+        ui.wait("document.querySelector('#g-start') && !document.querySelector('#g-live')", 6)
         # 问的时候旧程序换成了另一个进程：重新问，说的是新的那个；不会去关没问过的进程
         stub = open_stub()
-        ui.click('#svc-btn')
-        ui.wait("document.querySelector('#svc-btn').textContent === '替换并启动'", 10)
-        ui.click('#svc-btn')
+        if not ui.count('#g-stale'):
+            ui.click('#g-start')
+        ui.wait("document.querySelector('#g-stale')", 10)
+        ui.click('#g-stale')
         ui.wait("document.querySelector('.modal')", 6)
         check('问的时候写着要关的进程号', '进程号 %d' % stub.pid in ui.modal(), ui.modal())
         stub.kill()
@@ -1523,17 +1547,20 @@ def test_service(ui, env):
             if s is not None and s.poll() is None:
                 s.kill()
                 s.wait(5)
+    for q in qs.values():
+        c.desk.remove(q)
+    c.desk.active.clear()
 
 
 def test_small_window(ui, env):
     b = ui.b
     b.send('Page.reload')   # 重新打开界面（列表的显示 / 隐藏回到默认：按窗口宽度自动）
-    check('重新打开界面：已经选过网站，直接停在「服务」页', ui.wait("window.yj && yj.boot && location.hash === '#/service' && document.querySelector('#svc-btn')", 10),
+    check('重新打开界面：停在「改卷」页', ui.wait("window.yj && yj.boot && location.hash === '#/grade' && document.querySelector('#g-drop')", 10),
           ui.js('location.hash'))
     for w, h in ((1310, 657), (1100, 700), (960, 620), (1037, 503), (904, 430)):      # 1366×768；……；1366×768 放大 125%；1080p 放大 200%
         b.viewport(w, h)
         time.sleep(0.4)
-        for page in ('service', 'logs', 'ext', 'settings'):
+        for page in ('grade', 'logs', 'ext', 'settings'):
             ui.go(page)
             if page == 'logs':
                 ui.logs_ready()

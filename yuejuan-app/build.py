@@ -3,11 +3,11 @@ r"""
 打包 AI阅卷助手.exe 和发给老师的压缩包。用法：双击 build.bat（或 python build.py）
 
   python build.py             打包。旁边有 local.json 就照它来：预先填好的接口地址、exe 放哪（见 local.example.json）
-  python build.py --public    打公开发布的那种：不管有没有 local.json，接口地址留空，放在 仓库\dist，压缩包叫 yuejuan-ai-v2.1.zip
+  python build.py --public    打公开发布的那种：不管有没有 local.json，接口地址留空，放在 仓库\dist，压缩包叫 yuejuan-ai-v3.0.zip
 
 打完得到：AI阅卷助手.exe、使用说明.txt，以及把这两样装在一起的 AI阅卷助手.zip（直接发这个）。
 浏览器扩展（..\yuejuan-ext）已经打进 exe 里：软件打开时会在 exe 旁边生成「浏览器扩展」文件夹，并在「浏览器扩展」页教用户装、检测装好没有。
-转发程序直接取 ..\xinjiaoyu、..\zhixue、..\haoyuejuan、..\ai2k12 里的 *_proxy.py 和面板脚本：改了规则，重新打包就行。
+阅卷网页上的面板在 ..\panel 里，打进 exe，由软件交给阅卷网页。
 界面是 ui\ 里的网页，用 pywebview 在 WebView2（Windows 10/11 自带的 Edge 内核）窗口里显示：ui\ 整个打进 exe。
 需要：pip install -r requirements-dev.txt
 
@@ -26,7 +26,7 @@ import types
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)           # 仓库：yuejuan-app、yuejuan-ext 和各平台文件夹并列放在这里
+ROOT = os.path.dirname(HERE)           # 仓库：yuejuan-app、yuejuan-ext、panel 并列放在这里
 BUILD = os.path.join(HERE, 'build')
 ASSETS = os.path.join(BUILD, 'assets')
 NAME = 'AI阅卷助手'
@@ -47,19 +47,15 @@ def load_local():
 
 LOCAL = load_local()
 OUT = os.path.abspath(os.path.join(ROOT, 'dist' if PUBLIC else LOCAL.get('out_dir') or 'dist'))   # exe、使用说明、压缩包放这里
-VERSION = (2, 1, 0)   # 和 core.py 里的 VERSION 一起改
+VERSION = (3, 0, 0)   # 和 core.py 里的 VERSION 一起改
 ZIP = os.path.join(OUT, ('yuejuan-ai-v%d.%d' % VERSION[:2] if PUBLIC else NAME) + '.zip')   # 公开发布的用英文名：GitHub 会把附件名里的汉字去掉
 EXT = os.path.join(ROOT, 'yuejuan-ext')
 ICON = os.path.join(HERE, 'app.ico')
 GUIDE = os.path.join(HERE, '使用说明.txt')
 UI = os.path.join(HERE, 'ui')          # 界面的网页（html / css / js / 图）
-PROXIES = [  # (文件夹, 转发程序模块, 面板脚本)
-    ('xinjiaoyu', 'ai_grader_proxy', 'ai_grader.js'),
-    ('zhixue', 'zhixue_proxy', 'zhixue_grader.js'),
-    ('haoyuejuan', 'haoyuejuan_proxy', 'haoyuejuan_grader.js'),
-    ('ai2k12', 'ai2k12_proxy', 'ai2k12_grader.js'),
-]
-PROXY_STAGE = os.path.join(BUILD, 'proxies')   # 打包用的转发程序副本放这里
+PANEL = os.path.join(ROOT, 'panel')    # 阅卷网页上的面板
+MODULES = ('core', 'webapi', 'logstore', 'cleanup', 'extcheck', 'hub', 'aiconf', 'diag',                                         # 软件本身
+           'desk', 'questions', 'prepare', 'grader', 'judge', 'aicall', 'docfiles', 'gridcount', 'sites', 'siteserver', 'reclog')   # 改卷
 KEY_RX = re.compile(r'(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}')   # API Key 的样子（前面不能是字母，免得把 task-queue-… 之类的词算进去）
 KEY_RX_B = re.compile(rb'(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}')
 BLOCK_RX = re.compile('|'.join('(?:%s)' % x for x in LOCAL.get('never_ship') or []) or r'(?!)')   # 自己不想发出去的东西（正则），一个都不能有
@@ -70,12 +66,6 @@ EXCLUDES = ['matplotlib', 'scipy', 'pandas', 'IPython', 'jupyter', 'notebook', '
             'build', 'make_icon']
 
 
-def exe_text(js):
-    """面板里"先双击 start_xxx.bat"这类提示，换成 exe 版的说法（只改打包进去的那份，原文件不动）"""
-    js = re.sub(r'(?:双击|运行) start_\w+\.bat', '打开「AI 阅卷助手」点启动', js)
-    return re.sub(r'start_\w+\.bat', '「AI 阅卷助手」', js)
-
-
 def refuse_secrets(where, text):
     """要发出去的文字里有像 API Key 的、或者 never_ship 里写的东西，就停下来"""
     if KEY_RX.search(text):
@@ -84,16 +74,13 @@ def refuse_secrets(where, text):
         sys.exit('%s 里有 local.json 的 never_ship 写着不能发出去的东西，请先删掉再打包' % where)
 
 
-def stage_proxies():
-    """把转发程序抄一份到 build/proxies/ 打包用，顺便查一遍里面有没有不能发出去的东西"""
-    shutil.rmtree(PROXY_STAGE, ignore_errors=True)
-    os.makedirs(PROXY_STAGE)
-    for folder, module, _ in PROXIES:
-        with open(os.path.join(ROOT, folder, module + '.py'), encoding='utf-8') as f:
-            text = f.read()
-        refuse_secrets(module + '.py', text)
-        with open(os.path.join(PROXY_STAGE, module + '.py'), 'w', encoding='utf-8', newline='') as f:
-            f.write(text)
+def check_sources():
+    """要打进去的 Python 源文件、面板脚本，先查一遍里面有没有不能发出去的东西"""
+    for folder, ext in ((HERE, '.py'), (PANEL, '.js'), (UI, '.js')):
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(ext) and name not in ('build.py', 'make_icon.py'):
+                with open(os.path.join(folder, name), encoding='utf-8') as f:
+                    refuse_secrets(name, f.read())
 
 
 def _strings(seq):
@@ -186,13 +173,8 @@ def write_assets():
     if mine:
         with open(os.path.join(ASSETS, 'local.json'), 'w', encoding='utf-8') as f:
             json.dump(mine, f, ensure_ascii=False)
-    for folder, _, js in PROXIES:
-        with open(os.path.join(ROOT, folder, js), encoding='utf-8') as f:
-            text = exe_text(f.read())
-        refuse_secrets(js, text)
-        with open(os.path.join(ASSETS, js), 'w', encoding='utf-8', newline='') as f:
-            f.write(text)
     shutil.copytree(UI, os.path.join(ASSETS, 'ui'), ignore=shutil.ignore_patterns('.*', '*.bak'))
+    shutil.copytree(PANEL, os.path.join(ASSETS, 'panel'), ignore=shutil.ignore_patterns('.*', '*.bak'))
     # 浏览器扩展：打进 exe，软件运行时补出来给用户装
     shutil.copytree(EXT, os.path.join(ASSETS, 'extension'), ignore=shutil.ignore_patterns('安装说明.txt', '.*'))
     shutil.copy2(ICON, os.path.join(ASSETS, 'app.ico'))   # 窗口用的；图标是 make_icon.py 画的，改图标时单独跑它
@@ -200,8 +182,8 @@ def write_assets():
 
 
 def main():
-    print('1/4 准备转发程序、面板脚本和图标')
-    stage_proxies()
+    print('1/4 检查源文件，准备界面、面板和图标')
+    check_sources()
     mine = write_assets()
     print('    接口地址：%s' % ('预先填好 local.json 里写的' if mine.get('default_base') else '留空，用的人自己填'))
     vfile = os.path.join(BUILD, 'version_info.txt')
@@ -212,11 +194,8 @@ def main():
            '--name', 'AIYueJuan', '--icon', ICON, '--version-file', vfile,
            '--distpath', os.path.join(BUILD, 'dist'), '--workpath', os.path.join(BUILD, 'work'),
            '--specpath', BUILD, '--add-data', ASSETS + os.pathsep + 'assets']
-    cmd += ['--paths', PROXY_STAGE]   # 四个转发程序用上面查过的副本
-    for _, module, _ in PROXIES:
-        cmd += ['--hidden-import', module]
-    cmd += ['--paths', HERE]  # 下面这几个模块和 app.py 同目录：核心、网页接口、日志读取、清理记录、扩展检测、和扩展的联络站、AI 接口设置、诊断信息
-    for mod in ('core', 'webapi', 'logstore', 'cleanup', 'extcheck', 'hub', 'aiconf', 'diag'):
+    cmd += ['--paths', HERE]
+    for mod in MODULES:
         cmd += ['--hidden-import', mod]
     for mod in EXCLUDES:
         cmd += ['--exclude-module', mod]

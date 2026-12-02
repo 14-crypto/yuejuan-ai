@@ -3,7 +3,7 @@ r"""
 AI 阅卷助手 —— 程序入口。
 
 一个窗口（WebView2，Windows 10/11 自带的 Edge 内核，用 pywebview 打开）显示 ui\ 里的网页；
-网页通过本机接口（webapi.py）调 core.py 干活：启动 / 停止四个网站的转发程序、读阅卷日志、检测浏览器扩展、AI 接口……
+网页通过本机接口（webapi.py）调 core.py 干活：启动 / 停止四个网站的服务、读阅卷日志、检测浏览器扩展、AI 接口……
 打包：双击 build.bat（见 build.py）。
 
 命令行参数（一般用不到，测试用）：

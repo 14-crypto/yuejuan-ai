@@ -3,12 +3,13 @@
 //
 // 老师常常一边让 AI 阅卷、一边在这里看：每来一份新的，日志文件就变一次。所以刷新只动"变了的那一小块"——
 // 正在看的这一份、评语滚到哪了、列表滚到哪了、回评框里打到一半的字、光标，都原样不动；原卷图没变就不换（不闪）。
-import { api, el, button, setButton, icon, imgUrl, fmt, isTyping, modalOpen, toast, swap, openPath } from './lib.js';
+import { api, el, button, setButton, icon, imgUrl, fmt, isTyping, modalOpen, toast, swap, when, openPath, pop, closePop, ptRow, shortExam } from './lib.js';
 
 const R = {};       // 页面上的元素
 const S = {
   site: null, sig: null, unit: '份', recheck: false,
   records: [], byId: new Map(), view: [], curId: null,      // view：筛选、搜索以后列表里的；curId：正在看的那一份
+  group: '', pick: null, active: '', groups: [],             // group：只看哪道题的（空的是全部）；pick：老师自己选的（null 是没选过，软件替他定）
   filter: 'all', q: '', sticky: new Set(),                  // sticky：这次筛选时列出来过的，刷新时不会自己消失（比如「未读」里刚看过的）
   seen: new Set(),                                          // 这次打开以后看过的（后台还没来得及记下时，刷新不会又变回未读）
   listHidden: null, detail: null, images: [], imgKey: '', fresh: 0,
@@ -59,6 +60,7 @@ function initList() {
     R.chip[k] = { c, n };
     R.chips.append(c);
   }
+  R.group = el('button', { class: 'grp', type: 'button', id: 'lg-group', style: { display: 'none' }, on: { click: groupMenu } });
   R.rows = el('div', { class: 'rows', id: 'lg-rows', tabindex: '-1' });
   R.rows.addEventListener('click', e => { const row = e.target.closest('.row'); if (row) select(row._id); });
   R.rows.addEventListener('scroll', () => { if (S.fresh && R.rows.scrollTop < 30) setFresh(0); }, { passive: true });
@@ -66,7 +68,7 @@ function initList() {
   R.freshBtn = el('button', { class: 'fresh', type: 'button', id: 'lg-fresh', on: { click: () => { R.rows.scrollTo({ top: 0, behavior: 'smooth' }); setFresh(0); } } }, icon('up'), el('span'));
   R.foot = el('div', { class: 'll-foot', id: 'lg-foot' });
   R.list = el('aside', { class: 'card loglist' },
-    el('div', { class: 'll-head' }, el('div', { class: 'field' }, icon('search'), R.search, R.searchClear), R.chips),
+    el('div', { class: 'll-head' }, R.group, el('div', { class: 'field' }, icon('search'), R.search, R.searchClear), R.chips),
     el('div', { class: 'll-main' }, R.rows, R.none, R.freshBtn), R.foot);
 }
 
@@ -95,13 +97,19 @@ function initDetail() {
   R.right = el('aside', { class: 'detail' },
     el('section', { class: 'card d-head' }, el('div', { class: 'd-nav' }, R.prev, R.pos, R.next),      // 翻页条放最上面：题目长短、有没有提醒，都不会让「下一份」在鼠标底下跑位
       R.dTitle, el('div', { class: 'd-score-row' }, R.dScore, R.dFinal), el('div', { class: 'd-bar' }, R.dBar), R.dMeta, R.dFlag),
-    el('section', { class: 'card d-items' }, el('h3', { text: 'AI 给分' }), R.items),
-    el('section', { class: 'card d-comments' }, el('h3', { text: '评语' }), R.comments));
+    R.itemsCard = el('section', { class: 'card d-items' }, el('h3', { text: 'AI 给分' }), R.items),
+    el('section', { class: 'card d-comments' }, R.cTitle = el('h3', { text: '评语' }), R.comments));
 }
 
 // ---------- 页面显示 / 状态 ----------
-export function onShow() { active = true; load(); applyList(); }
-export function onHide() { active = false; if (lightbox) lightbox.close(); }
+export function onShow() { active = true; load().then(() => { if (S.pick == null && autoGroup() !== S.group) setGroup(autoGroup(), true); }); applyList(); }
+export function onHide() { active = false; closePop(); if (lightbox) lightbox.close(); }
+// 从「改卷」页点「看这道题的阅卷日志」过来
+export async function focus(what) {
+  if (!what || !what.group) return;
+  await load();
+  if (S.groups.some(g => g.key === what.group)) setGroup(what.group);
+}
 
 export function onState(st) {
   if (active && (st.site !== S.site || (st.site && (st.logs_sig || null) !== S.sig))) load();
@@ -145,13 +153,15 @@ async function reload(force) {
     return;
   }
   if (force) { cache.clear(); S.imgKey = ''; }
-  const first = !S.records.length, before = S.byId, oldTop = S.records.length ? S.records[0].id : null;
+  const first = !S.records.length, before = S.byId, oldTop = S.view.length ? S.view[0].id : null;
   S.sig = res.sig; S.records = res.records; S.recheck = res.recheck; S.unit = res.unit;
   S.byId = new Map(S.records.map(r => [r.id, r]));
   for (const r of S.records) if (S.seen.has(r.id)) r.unread = false;
-  header(res);
+  S.active = res.active || ''; S.name = res.name;
+  regroup();
+  header();
   if (!S.records.length) {
-    showEmpty('report', '「' + res.name + '」还没有阅卷记录', '启动服务、在阅卷网页上开始阅卷以后，每一' + res.unit + '的分数、评语和原卷都会记录在这里。', '去「服务」页', 'service');
+    showEmpty('report', '「' + res.name + '」还没有阅卷记录', '在「改卷」页放好题目和答案、点「启动」，到阅卷网页上开始批以后，每一' + res.unit + '的分数、评语和原卷都会记在这里。', '去「改卷」页', 'grade');
     S.view = []; S.curId = null; renderList(); clearDetail('');
     return;
   }
@@ -160,7 +170,7 @@ async function reload(force) {
   computeView();
   renderList();
   if (!first && oldTop && R.rows.scrollTop > 30) {               // 列表往下滚着的时候，上面悄悄多了几份：给个提示，不动他的滚动位置
-    const n = S.records.findIndex(r => r.id === oldTop);
+    const n = S.view.findIndex(r => r.id === oldTop);
     if (n > 0) setFresh(S.fresh + n);
   }
   if (S.curId != null && S.byId.has(S.curId)) {                  // 还在看的那一份：内容真的变了才去取（被搜索筛掉了也接着看，不自己翻走）
@@ -192,6 +202,7 @@ async function storage(site, res) {
 function resetTo(site) {
   ticket++;
   S.site = site; S.sig = null; S.records = []; S.byId = new Map(); S.view = []; S.curId = null;
+  S.group = ''; S.pick = null; S.groups = []; S.active = ''; R.group.style.display = 'none';
   S.filter = 'all'; S.q = ''; R.search.value = ''; S.sticky.clear(); S.seen.clear();
   cache.clear(); rowCache.clear();
   R.rows.replaceChildren();
@@ -204,15 +215,61 @@ function resetTo(site) {
   R.stats.textContent = '';
   if (lightbox) lightbox.close();
   clearDetail('');
-  if (!site) showEmpty('globe', '还没有选择阅卷网站', '先去「设置」里选一个你使用的阅卷网站，阅卷记录会显示在这里。', '去选择', 'settings');
+  if (!site) showEmpty('globe', '还没有选择阅卷网站', '先在「改卷」页选一个你用的阅卷网站，阅卷记录会显示在这里。', '去选择', 'grade');
 }
 
-function header(res) {
-  const st = res.stats;
-  let txt = res.name + ' · 共 ' + st.count + ' ' + res.unit;
-  if (st.min != null) txt += ' · 最低 ' + fmt(st.min) + ' 分 · 最高 ' + fmt(st.max) + ' 分';
-  if (st.queued) txt += ' · 回评队列 ' + st.queued + ' 份';
+function header() {
+  const mine = S.records.filter(inGroup), ai = mine.map(r => r.ai).filter(v => v != null), queued = mine.filter(r => r.recheck && r.recheck.state === 'queued').length;
+  let txt = S.name + ' · 共 ' + mine.length + ' ' + S.unit;
+  if (ai.length) txt += ' · 最低 ' + fmt(Math.min(...ai)) + ' 分 · 最高 ' + fmt(Math.max(...ai)) + ' 分';
+  if (queued) txt += ' · 回评队列 ' + queued + ' 份';
   swap(R.stats, txt);
+}
+
+// ---------- 只看哪道题的 ----------
+const inGroup = r => !S.group || r.group === S.group;
+// 没自己选过的话：正在用的那道题有记录，就先看它的；不然全都列出来
+const autoGroup = () => (S.groups.length > 1 && S.active && S.groups.some(g => g.key === S.active) ? S.active : '');
+// 「哪场考试 · 哪道题」拆成两截：题号要紧，考试名可以省略
+function newGroup(r) {
+  const name = r.group_name || '没有题目', cut = name.lastIndexOf(' · ');
+  return { key: r.group, name: cut < 0 ? name : name.slice(cut + 3), exam: cut < 0 ? '' : name.slice(0, cut), n: 0, time: '' };
+}
+function regroup() {
+  const m = new Map();
+  for (const r of S.records) {
+    const g = m.get(r.group) || newGroup(r);
+    g.n++;
+    if ((r.time || '') > g.time) g.time = r.time || '';
+    m.set(r.group, g);
+  }
+  S.groups = [...m.values()].sort((a, b) => (a.time < b.time ? 1 : -1));
+  if (S.group && !m.has(S.group)) { S.group = ''; S.pick = null; }
+  if (S.pick == null && !S.curId) S.group = autoGroup();
+  groupButton();
+}
+function groupButton() {
+  const g = S.groups.find(x => x.key === S.group);
+  when(R.group, [S.groups.length > 1, S.group, g && g.n, S.records.length], n => {
+    n.style.display = S.groups.length > 1 ? '' : 'none';
+    n.replaceChildren(el('span', { class: 'grow', title: g && g.exam ? g.exam + ' · ' + g.name : '' }, el('span', { text: g ? g.name : '全部题目' }), g && g.exam ? el('em', { text: shortExam(g.exam) }) : null), el('b', { text: String(g ? g.n : S.records.length) }), icon('down'));
+  });
+}
+function groupMenu() {
+  const left = g => S.records.filter(r => r.unread && (!g || r.group === g.key)).length;      // 翻看的时候会变少，打开菜单时现数
+  const row = (key, name, exam, n, unread) => el('button', { class: 'pop-i' + (S.group === key ? ' on' : ''), type: 'button', on: { click: () => { closePop(); setGroup(key); } } },
+    el('span', { class: 'grow' }, el('b', { text: name }), el('small', { text: (exam ? exam + ' · ' : '') + n + ' ' + S.unit + (unread ? '，' + unread + ' ' + S.unit + '没看' : '') })), icon('check', 'ck'));
+  pop(R.group, [row('', '全部题目', '', S.records.length, left()), el('div', { class: 'pop-sep' }), ...S.groups.map(g => row(g.key, g.name, g.exam, g.n, left(g)))]);
+}
+function setGroup(key, auto) {
+  if (!auto) S.pick = key;
+  if (S.group === key) return;
+  S.group = key;
+  groupButton();
+  header();
+  relist();
+  if (!S.view.length) nothingToShow();
+  else if (curIndex() < 0) select(S.view[0].id);
 }
 
 function showEmpty(ic, title, text, btn, go) {
@@ -220,14 +277,14 @@ function showEmpty(ic, title, text, btn, go) {
   R.eIc.replaceChildren(icon(ic));
   R.eT.textContent = title;
   R.eP.textContent = text;
-  setButton(R.eBtn, btn, go === 'settings' ? 'gear' : 'pulse');
+  setButton(R.eBtn, btn, go === 'settings' ? 'gear' : 'edit');
   R.eGo = go;
 }
 function hideEmpty() { R.page.classList.remove('is-empty'); }
 
 // ---------- 列表 ----------
 const sumKey = r => JSON.stringify([r.ai, r.final, r.full, r.flag, r.images, r.title, r.time, r.recheck]);     // 这一份的内容变没变
-const rowKey = r => JSON.stringify([r.label, r.title, r.time, r.ai, r.full, !!r.flag, r.images > 0, r.unread, r.recheck && r.recheck.state]);
+const rowKey = r => JSON.stringify([r.label, r.title, r.time, r.ai, r.final, r.full, !!r.flag, r.images > 0, r.unread, r.recheck && r.recheck.state]);
 const rowCache = new Map();      // 记录 id -> {el, key}：同一份一直用同一个元素，只有内容变了才重填
 
 function rowFor(r) {
@@ -244,6 +301,7 @@ function fillRow(row, r) {
   const t = r.time || '';
   const tags = [];
   if (r.flag) tags.push(el('span', { class: 'r-flag', text: '需留意' }));
+  if (r.final != null && r.final !== r.ai) tags.push(el('span', { class: 'r-mod', title: '你提交的是 ' + fmt(r.final) + ' 分', text: '你给 ' + fmt(r.final) }));
   if (r.recheck) tags.push(el('span', { class: 'r-rc ' + r.recheck.state, text: { queued: '回评中', done: '已回评', failed: '回评失败' }[r.recheck.state] || '' }));
   row.classList.toggle('unread', r.unread);
   row.replaceChildren(el('span', { class: 'udot' }),
@@ -263,14 +321,14 @@ function matches(r) {
   return !S.q || hay(r).includes(S.q.replace(/\s+/g, ''));
 }
 function computeView() {
-  S.view = S.records.filter(r => matches(r) || S.sticky.has(r.id));
+  S.view = S.records.filter(r => inGroup(r) && (matches(r) || S.sticky.has(r.id)));
   S.sticky = S.filter === 'all' ? new Set() : new Set(S.view.map(r => r.id));
   updateChips();
 }
 
 function updateChips() {
-  const n = { all: S.records.length, unread: 0, flag: 0, recheck: 0 };
-  for (const r of S.records) { if (r.unread) n.unread++; if (r.flag) n.flag++; if (r.recheck) n.recheck++; }
+  const n = { all: 0, unread: 0, flag: 0, recheck: 0 };
+  for (const r of S.records) { if (!inGroup(r)) continue; n.all++; if (r.unread) n.unread++; if (r.flag) n.flag++; if (r.recheck) n.recheck++; }
   for (const [k, { c, n: b }] of Object.entries(R.chip)) {
     swap(b, n[k]);
     c.classList.toggle('active', S.filter === k);
@@ -436,6 +494,8 @@ function clearDetail(msg) {
   R.items.className = 'items';
   R.items.replaceChildren(el('span', { class: 'd-meta', style: { marginTop: 0 }, text: '—' }));
   R.items._key = R.comments._key = null;
+  R.itemsCard.style.display = '';
+  R.cTitle.textContent = '评语';
   R.comments.replaceChildren();
   R.recheckBox.style.display = 'none';
   R.recheckBox._key = null;
@@ -456,8 +516,11 @@ function showDetail(rec, images, fresh, imgKey) {
   swap(R.dMeta, rec.meta || '');
   R.dFlag.style.display = rec.flag ? '' : 'none';
   swap(R.dFlag, rec.flag ? '留意：' + rec.flag : '');
+  const one = !!((rec.pts || []).length || rec.level);      // 3.0 起批的：逐点给分和评语放在一张卡片里，一起滚
+  R.itemsCard.style.display = one ? 'none' : '';
+  R.cTitle.textContent = one ? 'AI 给分' : '评语';
   renderItems(rec.items || [], rec.id);
-  renderComments(rec.sections || [], rec.id, other);
+  renderComments(one ? shortSections(rec.sections || []) : rec.sections || [], rec.id, other, one ? rec : null);
   if (fresh) {
     S.imgKey = imgKey;
     R.pages.replaceChildren(...fresh);
@@ -489,14 +552,22 @@ function renderItems(items, id) {
   R.items.replaceChildren(...kids);
 }
 
-function renderComments(secs, id, other) {
-  const key = id + JSON.stringify(secs);
+// 明细表里已经有的就不再重复；AI 给了几分、提交了几分写在最上面的卡片里，这里只留“回评改过”
+const IN_TABLE = new Set(['逐项给分', '各方面', '加减分']);
+function shortSections(secs) {
+  const last = secs.filter(([t]) => t === '运行信息');      // 用的模型、时间这些放最后，字淡一点
+  return [...secs.filter(([t]) => t !== '运行信息'), ...last].filter(([t]) => !IN_TABLE.has(t)).map(([t, b]) => t === 'AI 评分' ? ['回评', b.split('\n').slice(1).join('\n')] : t === 'AI 评语' ? ['评语', b] : [t, b]).filter(([, b]) => b);
+}
+
+function renderComments(secs, id, other, rec) {
+  const pts = rec && rec.pts || [];
+  const key = id + JSON.stringify(secs) + JSON.stringify(pts) + (rec && rec.level || '');
   if (R.comments._key === key) return;
   const top = R.comments.scrollTop;
   R.comments._key = key;
-  R.comments.replaceChildren(...(secs.length
-    ? secs.map(([t, b]) => el('div', { class: 'sec' + (t === '需要留意' ? ' warn' : '') }, t ? el('div', { class: 'sec-t', text: t }) : null, el('div', { class: 'sec-b', text: b })))
-    : [el('div', { class: 'd-meta', text: '没有评语' })]));
+  R.comments.replaceChildren(...(rec && rec.level ? [el('div', { class: 'p-level', text: rec.level })] : []), ...(pts.length ? [el('div', { class: 'pts', id: 'lg-pts' }, ...pts.map(ptRow))] : []), ...(secs.length
+    ? secs.map(([t, b]) => el('div', { class: 'sec' + (t === '需要留意' ? ' warn' : rec && t === '运行信息' ? ' dim' : '') }, t && !(rec && t === '运行信息') ? el('div', { class: 'sec-t', text: t }) : null, el('div', { class: 'sec-b', text: b })))
+    : rec ? [] : [el('div', { class: 'd-meta', text: '没有评语' })]));
   R.comments.scrollTop = other ? 0 : top;      // 同一份的评语更新了（比如刚提交了分数）：滚到哪还在哪
 }
 

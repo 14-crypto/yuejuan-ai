@@ -84,13 +84,11 @@ def main():
             time.sleep(0.5)
         check('没填 API Key：起不来阅小二服务（软件里不带 key）', not started, 'ping(8767)=%s' % started)
         if app0.page:
-            check('没填 API Key：窗口里写着“需要设置”，大按钮是「去设置」',
-                  app0.page.wait("document.querySelector('#svc-chip') && document.querySelector('#svc-chip').textContent === '需要设置'"
-                                 " && document.querySelector('#svc-btn').textContent === '去设置'", 10))
+            check('没填 API Key：「改卷」页上面写着还差 AI 接口，有「填 AI 接口」', app0.page.wait("document.querySelector('#g-need-key')", 10))
             time.sleep(0.8)
             app0.grab(os.path.join(OUT, '00_no_key.png'))
-            app0.page.click_el('#svc-btn')
-            check('点「去设置」：跳到设置页、光标在 API Key 框里',
+            app0.page.click_el('#g-need-key')
+            check('点它：跳到设置页、光标在 API Key 框里',
                   app0.page.wait("location.hash === '#/settings' && document.activeElement && document.activeElement.id === 'ai-key'", 5))
     finally:
         ok, _asked = app0.close()

@@ -1,29 +1,28 @@
 # -*- coding: utf-8 -*-
-"""阅卷记录不往任何网站上传：
-  1. 要发出去的源码里（转发程序、面板脚本、扩展、软件本身、使用说明）没有 API Key，也没有上传、读复核分的代码；
-  2. 真的起一个阅小二转发程序，收一篇交了分的作文：没有任何对外请求、没有 /rereviews 接口、CSV 和审阅页里没有复核分 / 审阅站的东西；
-  3. build 的"保险"：转发程序里哪天又混进 API Key、或者 local.json 的 never_ship 里写的东西，打包的暂存阶段会直接停下来。
+r"""学生的东西不往外传：
+  1. 要发出去的源码里（软件本身、面板、扩展、使用说明）没有 API Key、没有 local.json 的 never_ship 里写的东西；
+  2. 源码里会连网的地方只有这几处：AI 接口（老师自己填的）、答题图所在的阅卷网站、本机；
+  3. 真的批一份、改一份、归纳一次：所有往外的请求都只到老师填的那个接口，答题图只发给它；
+  4. build 的"保险"：源文件里哪天混进 API Key、或者 never_ship 里写的东西，打包的第一步就停下来。
 exe 本身的检查（读出 exe 里所有字符串）在 build.py 里，打包时自动做。
-用法：python dev\\test_no_upload.py        不用开软件、不碰 8767（转发程序用空闲端口）
+用法：python -X utf8 dev\test_no_upload.py        不用开软件，不连外网
 """
-import http.client
 import importlib.util
-import json
 import os
 import re
 import shutil
-import socket
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 
+os.environ['YJ_NO_LOCAL'] = '1'
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)
 ROOT = os.path.dirname(APP)
-PROXY = os.path.join(ROOT, 'haoyuejuan', 'haoyuejuan_proxy.py')
-PANEL = os.path.join(ROOT, 'haoyuejuan', 'haoyuejuan_grader.js')
+sys.path.insert(0, HERE)
+sys.path.insert(0, APP)
+import fake_ai  # noqa: E402
 
 bad = 0
 
@@ -32,7 +31,7 @@ def check(name, cond, detail=''):
     global bad
     if not cond:
         bad += 1
-    print(('OK   ' if cond else 'FAIL ') + name + ('' if cond else '   [%s]' % detail), flush=True)
+    print(('OK   ' if cond else 'FAIL ') + name + ('' if cond else '   [%s]' % (detail,)), flush=True)
 
 
 def load(name, path):
@@ -42,143 +41,104 @@ def load(name, path):
     return m
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
-
-
-def http_req(port, method, path, body=None):
-    c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
-    c.request(method, path, body=json.dumps(body, ensure_ascii=False).encode('utf-8') if body is not None else None,
-              headers={'Content-Type': 'application/json'})
-    r = c.getresponse()
-    data = r.read()
-    c.close()
-    return r.status, data
-
-
 def shippable_files():
-    """会进安装包（或者随包发给老师）的源文件：四个转发程序、四个面板脚本、浏览器扩展、软件本身的模块、使用说明"""
+    """会进安装包（或者随包发给老师）的源文件：面板、浏览器扩展、软件本身的模块、界面、使用说明"""
     out = []
-    for folder, mod, js in (('xinjiaoyu', 'ai_grader_proxy', 'ai_grader.js'), ('zhixue', 'zhixue_proxy', 'zhixue_grader.js'),
-                            ('haoyuejuan', 'haoyuejuan_proxy', 'haoyuejuan_grader.js'), ('ai2k12', 'ai2k12_proxy', 'ai2k12_grader.js')):
-        out += [os.path.join(ROOT, folder, mod + '.py'), os.path.join(ROOT, folder, js)]
-    ext = os.path.join(ROOT, 'yuejuan-ext')
-    out += [os.path.join(ext, n) for n in os.listdir(ext) if n.endswith(('.js', '.json', '.html'))]
-    out += [os.path.join(APP, n) for n in os.listdir(APP) if n.endswith('.py') and n not in ('build.py', 'make_icon.py')]
-    ui = os.path.join(APP, 'ui')   # 2.0 起界面是网页，也整个打进 exe
-    out += [os.path.join(ui, n) for n in os.listdir(ui) if n.endswith(('.js', '.html', '.css'))]
-    out.append(os.path.join(APP, '使用说明.txt'))
-    return out
+    for folder, exts in ((os.path.join(ROOT, 'panel'), ('.js',)), (os.path.join(ROOT, 'yuejuan-ext'), ('.js', '.json', '.html')), (os.path.join(APP, 'ui'), ('.js', '.html', '.css')), (APP, ('.py',))):
+        out += [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(exts) and n not in ('build.py', 'make_icon.py')]
+    return out + [os.path.join(APP, '使用说明.txt')]
 
 
 def main():
-    sys.path.insert(0, APP)
     bld = load('yj_build', os.path.join(APP, 'build.py'))
     tmp = tempfile.mkdtemp(prefix='yj_noup_')
-    real_urlopen = urllib.request.urlopen
-    calls = []
-
-    def fake_urlopen(req, *a, **k):          # 任何对外请求都记下来并拒绝（测试期间不让真的出网）
-        calls.append(getattr(req, 'full_url', str(req)))
-        raise RuntimeError('测试：不让出网')
     try:
         print('--- 1. 要发出去的源码里没有不该有的东西')
         files = shippable_files()
-        hits = []
-        for p in files:
-            t = open(p, encoding='utf-8', errors='replace').read()
-            if bld.KEY_RX.search(t) or bld.BLOCK_RX.search(t):
-                hits.append(os.path.relpath(p, ROOT))
+        hits = [os.path.relpath(p, ROOT) for p in files if bld.KEY_RX.search(open(p, encoding='utf-8', errors='replace').read()) or bld.BLOCK_RX.search(open(p, encoding='utf-8', errors='replace').read())]
         check('%d 个要发出去的源文件里没有 API Key，也没有 never_ship 里写的东西' % len(files), not hits, hits)
-        proxy_src = open(PROXY, encoding='utf-8').read()
-        gone = ('REMOTE_LOG', 'REMOTE_DELAY', 'schedule_upload', 'upload_remote', 'poll_reviews', 'pending_rereviews', 'remote_payload', '/rereviews',
-                'reviewScore', 'remoteUrl', 'remoteId')
-        check('阅小二转发程序：上传、补传、读复核分、/rereviews 的代码都没了', not [w for w in gone if w in proxy_src], [w for w in gone if w in proxy_src])
-        panel_src = open(PANEL, encoding='utf-8').read()
-        gone_js = ('AUTO_REREVIEW', 'loadRereviews', 'doRereviews', 'showRereviews', '/rereviews', 'hyg-rr')
-        check('阅小二面板脚本：按审阅站复核分自动回评的联动都没了', not [w for w in gone_js if w in panel_src], [w for w in gone_js if w in panel_src])
-        check('面板里"到平台评卷历史回评一篇"的动作还在（控制台 __hyGrader.rereview；补原图也要用它的 openReview）',
-              'async function rereview(' in panel_src and 'async function openReview(' in panel_src and 'async function backfillImages(' in panel_src
-              and 'rereview, openReview, backfillImages' in panel_src)
+        gone = ('REMOTE_LOG', 'upload_remote', 'poll_reviews', '/rereviews', 'remoteUrl', 'remoteId')
+        left = [(os.path.basename(p), w) for p in files for w in gone if w in open(p, encoding='utf-8', errors='replace').read()]
+        check('上传、读复核分的代码一点也没有', not left, left)
 
-        print('--- 2. 真的起一个转发程序：收一篇交了分的作文')
-        urllib.request.urlopen = fake_urlopen
-        m = load('hy_src', PROXY)
-        data = os.path.join(tmp, 'data')
-        os.makedirs(data)
-        old = m.HERE
-        for k, v in list(vars(m).items()):
-            if k.isupper() and isinstance(v, str) and (v == old or v.startswith(old + os.sep)):
-                setattr(m, k, data + v[len(old):])
-        m.PORT = free_port()
-        server = m.start()
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        print('--- 2. 会连网的地方只有这几处')
+        net = re.compile(r'urlopen\(|requests\.|http\.client|httpx|socket\.create_connection|smtplib|ftplib')
+        where = sorted({os.path.basename(p) for p in files if p.endswith('.py') for ln in open(p, encoding='utf-8') if net.search(ln) and not ln.lstrip().startswith(('#', 'import', 'from'))})
+        check('Python 里会连网的模块：问 AI、测接口、下载答题图、看本机端口', set(where) <= {'aicall.py', 'aiconf.py', 'siteserver.py', 'core.py', 'hub.py', 'extcheck.py'}, where)
+        web = re.compile(r'https?://[^\s\'"`)<>]+')
+        urls = sorted({u for p in files if p.endswith('.js') and os.path.basename(os.path.dirname(p)) in ('panel', 'ui') for u in web.findall(open(p, encoding='utf-8').read())})
+        check('面板、界面里写死的网址只有本机的', all(re.match(r'https?://(127\.0\.0\.1|localhost|www\.w3\.org|api\.example\.com)', u) or u in ('http://', 'https://') for u in urls), urls)
+
+        print('--- 3. 真的用一遍，看它往哪儿发')
+        calls = []
+        real = urllib.request.OpenerDirector.open
+
+        def spy(self, req, *a, **k):
+            calls.append(getattr(req, 'full_url', req))
+            return real(self, req, *a, **k)
+        urllib.request.OpenerDirector.open = spy
+        ai = fake_ai.FakeAI()
         try:
-            entry = {'id': 'T1', 'secret': 'S001', 'title': '测试作文', 'time': '2026-10-29 10:00:00', 'aiScore': 40, 'finalScore': 40, 'full': 60,
-                     'models': [{'label': 'DeepSeek', 'id': 'deepseek-v4.1-flash', 'score': 40, 'items': [], 'level': '二类'}]}
-            st, _ = http_req(m.PORT, 'POST', '/log', entry)
-            time.sleep(1.2)
-            st_rr, _ = http_req(m.PORT, 'GET', '/rereviews')
-            st_ping, ping = http_req(m.PORT, 'GET', '/ping')
-            st_html, html = http_req(m.PORT, 'GET', '/log.html')
-            logtxt = open(m.LOG_FILE, encoding='utf-8').read() if os.path.exists(m.LOG_FILE) else ''
-            csv_head = open(m.LOG_CSV, encoding='utf-8-sig').readline()
-            e = m._entries['T1']
-            check('作文能正常收下，/ping 和本地审阅页 /log.html 照常', st == 200 and st_ping == 200 and st_html == 200 and 'S001' in html.decode('utf-8'), (st, st_ping, st_html))
-            check('没有任何对外请求', calls == [], calls)
-            check('没有排上传的东西（模块里没有上传函数、没有上传线程）',
-                  not any(hasattr(m, n) for n in ('schedule_upload', '_upload_worker', 'remote_job', '_poll_loop', 'poll_reviews')))
-            check('条目里没有 remote* 字段', not [k for k in e if k.startswith('remote')], [k for k in e if k.startswith('remote')])
-            check('/rereviews 接口没有了（404）', st_rr == 404, st_rr)
-            check('CSV 表头里没有"复核分""反馈"两列', '复核分' not in csv_head and '反馈' not in csv_head and '提交分' in csv_head, csv_head)
-            check('审阅页和运行记录里没有"审阅站"', '审阅站' not in html.decode('utf-8') and '审阅站' not in logtxt)
+            import desk
+            import siteserver
+            import sites
+            d = desk.Desk(os.path.join(tmp, 'data'), lambda: (ai.base, 'sk-test-0000000000000000', 'm'), lambda *a: None, lambda *a: None)
+            r = d.upload('zhixue', '', 'question', 'a.png', fake_ai.paper_image())
+            d.find(r['id'])
+            q = None
+            for _ in range(200):
+                time.sleep(0.05)
+                q = next(iter(d.store.all('q-')), None)
+                if q and not d.jobs.working(q['id']):
+                    break
+            d.upload('zhixue', q['id'], 'answer', 'b.png', fake_ai.paper_image())
+            d.table(q['id'])
+            while d.jobs.working(q['id']):
+                time.sleep(0.05)
+            svc = siteserver.SiteService(sites.BY_KEY['zhixue'], d, lambda t: None, os.path.join(ROOT, 'panel'))
+            ai.grades = [[4, 8], [4, 6]]
+            for n, f in ((1, 12), (2, 4)):
+                svc.handle({'op': 'grade', 'qid': q['id'], 'paper': 'p%d' % n, 'images': [fake_ai.data_url(fake_ai.paper_image(str(n)))], 'wait': 10})
+                svc.handle({'op': 'save', 'qid': q['id'], 'paper': 'p%d' % n, 'mode': 'semi'})
+                svc.handle({'op': 'final', 'qid': q['id'], 'paper': 'p%d' % n, 'score': f})
+            d.suggest(q['id'], [x['id'] for x in d.changed_list(d.store.get(q['id']))])
+            while d.jobs.working(q['id']):
+                time.sleep(0.05)
+            check('认题、整理、批两份、归纳规则都做了', {h[0] for h in ai.hits} >= {'find', 'table', 'points', 'rules'}, {h[0] for h in ai.hits})
+            check('所有往外的请求都只到老师填的那个接口', calls and all(str(u).startswith(ai.base + '/v1/') for u in calls), [u for u in calls if not str(u).startswith(ai.base)][:3])
+            check('归纳规则只发文字，不再发答题图', all(h[2] == 0 for h in ai.hits if h[0] == 'rules'))
         finally:
-            server.shutdown()
-            server.server_close()
+            urllib.request.OpenerDirector.open = real
+            ai.stop()
 
-        print('--- 3. build 的保险：转发程序里又混进 API Key / never_ship 里写的东西就停下来')
-        urllib.request.urlopen = real_urlopen
-        bld.PROXY_STAGE = os.path.join(tmp, 'stage')
+        print('--- 4. build 的保险：源文件里混进 API Key / never_ship 里写的东西就停下来')
         ok = True
         try:
-            bld.stage_proxies()
+            bld.check_sources()
         except SystemExit as ex:
             ok = False
-            print('      暂存时停下了：', ex)
-        check('真的源码暂存顺利，四个副本和源文件一样', ok and all(
-            open(os.path.join(bld.PROXY_STAGE, mod + '.py'), encoding='utf-8').read() == open(os.path.join(ROOT, folder, mod + '.py'), encoding='utf-8').read() for folder, mod, _ in bld.PROXIES))
+            print('      停下了：', ex)
+        check('真的源码：顺利通过', ok)
         bld.BLOCK_RX = re.compile('yj_[0-9a-f]{32,}|review[.]example[.]com')
-        fake_root = os.path.join(tmp, 'fake_root')
-        os.makedirs(os.path.join(fake_root, 'haoyuejuan'))
-        os.makedirs(os.path.join(fake_root, 'ai2k12'))
+        bld.HERE, bld.PANEL, bld.UI = (os.path.join(tmp, x) for x in ('app', 'panel', 'ui'))
+        for x in (bld.HERE, bld.PANEL, bld.UI):
+            os.makedirs(x)
         tok = 'yj_' + 'ab12cd34' * 6
-        bld.ROOT = fake_root
-        bld.PROXIES = [('haoyuejuan', 'haoyuejuan_proxy', 'x.js'), ('ai2k12', 'ai2k12_proxy', 'y.js')]
-        clean = "X = 1\n"
-        cases = [
-            ('阅小二转发程序里又出现了 token：停下来', "REMOTE_LOG_TOKEN = '%s'\n" % tok, clean, True),
-            ('阅小二转发程序里有不想发出去的网址：也停下来', "URL = 'https://review.example.com/api/logs'\n", clean, True),
-            ('别的转发程序里混进 token：也停下来', clean, "X = '%s'\n" % tok, True),
-            ('转发程序里混进 API Key：停下来', "API_KEY = 'sk-%s'\n" % ('a1b2' * 8), clean, True),
-            ('注释里混进 API Key：也停下来', clean, "# 备用 sk-%s\n" % ('c3d4' * 8), True),
-            ('都干净：顺利通过', clean, clean, False),
-        ]
-        for name, hy_src, a2_src, should_stop in cases:
-            with open(os.path.join(fake_root, 'haoyuejuan', 'haoyuejuan_proxy.py'), 'w', encoding='utf-8') as f:
-                f.write(hy_src)
-            with open(os.path.join(fake_root, 'ai2k12', 'ai2k12_proxy.py'), 'w', encoding='utf-8') as f:
-                f.write(a2_src)
-            bld.PROXY_STAGE = os.path.join(tmp, 'stage_fake')
+        for name, where, text, stop in (
+                ('软件模块里混进 API Key：停下来', 'app/core.py', "KEY = 'sk-%s'\n" % ('a1b2' * 8), True), ('注释里混进 API Key：也停下来', 'app/desk.py', '# 备用 sk-%s\n' % ('c3d4' * 8), True),
+                ('面板里混进 token：停下来', 'panel/zhixue.js', "const T = '%s';\n" % tok, True), ('界面里有不想发出去的网址：停下来', 'ui/app.js', "fetch('https://review.example.com/api')\n", True),
+                ('都干净：顺利通过', 'app/ok.py', 'X = 1\n', False)):
+            p = os.path.join(tmp, *where.split('/'))
+            with open(p, 'w', encoding='utf-8') as f:
+                f.write(text)
             stopped = False
             try:
-                bld.stage_proxies()
+                bld.check_sources()
             except SystemExit:
                 stopped = True
-            check(name, stopped == should_stop, 'stopped=%s' % stopped)
+            check(name, stopped == stop, 'stopped=%s' % stopped)
+            os.remove(p)
     finally:
-        urllib.request.urlopen = real_urlopen
         shutil.rmtree(tmp, ignore_errors=True)
     print('\n%d 项失败' % bad if bad else '\n全部通过')
     sys.exit(1 if bad else 0)

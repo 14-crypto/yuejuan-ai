@@ -1,11 +1,11 @@
 // 界面的总入口：开机取一次 boot，之后每隔一秒左右取一次 state；左边导航切页面；关窗口前确认；右键菜单
 import { api, el, $, $$, icon, START_PAGE, confirmBox, informBox, toast, swap, setClass, selectedText, modalOpen } from './lib.js';
-import * as service from './page-service.js';
+import * as grade from './page-grade.js';
 import * as logs from './page-logs.js';
 import * as ext from './page-ext.js';
 import * as settings from './page-settings.js';
 
-const PAGES = { service, logs, ext, settings };
+const PAGES = { grade, logs, ext, settings };
 const ctx = {
   boot: null, state: null, page: null,
   platform: key => ctx.boot.platforms.find(p => p.key === key),
@@ -83,7 +83,7 @@ function applyState(st) {
 // ---------- 切页面 ----------
 function route() {
   const m = location.hash.match(/^#\/([a-z]+)/);
-  const page = m && PAGES[m[1]] ? m[1] : (ctx.state && ctx.state.site ? 'service' : 'settings');
+  const page = m && PAGES[m[1]] ? m[1] : 'grade';
   if (!m || m[1] !== page) history.replaceState(null, '', '#/' + page);
   if (page === ctx.page) return;
   const old = ctx.page;
@@ -108,10 +108,10 @@ async function boot() {
   logSeq = ctx.state.log_seq;
   $('#brand-ver').textContent = '版本 ' + ctx.boot.version;
   $('#side-ver').textContent = ctx.boot.built ? ctx.boot.built + ' 打包' : '';
-  $('#side-status').addEventListener('click', () => ctx.go('service'));
+  $('#side-status').addEventListener('click', () => ctx.go('grade'));
   for (const [k, mod] of Object.entries(PAGES)) mod.init($('#page-' + k), ctx);
   applyState(ctx.state);
-  history.replaceState(null, '', '#/' + (START_PAGE && PAGES[START_PAGE] ? START_PAGE : (ctx.state.site ? 'service' : 'settings')));
+  history.replaceState(null, '', '#/' + (START_PAGE === 'service' ? 'grade' : START_PAGE && PAGES[START_PAGE] ? START_PAGE : 'grade'));
   window.addEventListener('hashchange', route);
   route();
   poll();
@@ -157,7 +157,7 @@ document.addEventListener('contextmenu', e => {
   e.preventDefault();
   closeMenu();
   const t = e.target;
-  if (t.tagName === 'INPUT') {
+  if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') {
     if (t.disabled) return;
     t.focus();
     const a = t.selectionStart, b = t.selectionEnd, some = b > a && t.type !== 'password';     // Key 遮着的时候不给复制
@@ -165,7 +165,7 @@ document.addEventListener('contextmenu', e => {
     openMenu(e.clientX, e.clientY, [
       ['剪切', 'cut', async () => { await toClipboard(t.value.slice(a, b)); put(''); }, !some],
       ['复制', 'copy', () => toClipboard(t.value.slice(a, b)), !some],
-      ['粘贴', 'paste', async () => { const r = await api('clipboard/get'); if (r.text) put(r.text.replace(/[\r\n]+/g, ' ').trim()); }],
+      ['粘贴', 'paste', async () => { const r = await api('clipboard/get'); if (r.text) put(t.tagName === 'TEXTAREA' ? r.text.replace(/\r\n?/g, '\n') : r.text.replace(/[\r\n]+/g, ' ').trim()); }],
       ['全选', 'select_all', () => { t.focus(); t.select(); }, !t.value],
     ]);
     return;
@@ -184,7 +184,7 @@ document.addEventListener('keydown', e => { if (menu) { if (e.key === 'Escape') 
 for (const ev of ['wheel', 'resize', 'blur']) window.addEventListener(ev, closeMenu, { passive: true });
 
 // ---------- 别让浏览器内核自作主张 ----------
-for (const ev of ['dragover', 'drop']) window.addEventListener(ev, e => e.preventDefault());            // 把文件拖进窗口：默认会打开那个文件，界面就没了
+for (const ev of ['dragenter', 'dragover', 'drop']) window.addEventListener(ev, e => e.preventDefault());            // 把文件拖进窗口：默认会打开那个文件，界面就没了
 document.addEventListener('dragstart', e => e.preventDefault());
 document.addEventListener('auxclick', e => { if (e.target.closest && e.target.closest('a')) e.preventDefault(); });   // 链接只认左键直接点：中键、Ctrl / Shift + 点会另开浏览器窗口
 document.addEventListener('click', e => { if ((e.ctrlKey || e.shiftKey || e.metaKey) && e.target.closest && e.target.closest('a')) e.preventDefault(); }, true);

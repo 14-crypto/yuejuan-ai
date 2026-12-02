@@ -108,7 +108,9 @@ _MATH_WORDS = {'infty': '∞', 'pi': 'π', 'alpha': 'α', 'beta': 'β', 'gamma':
                'varnothing': '∅', 'forall': '∀', 'exists': '∃', 'angle': '∠', 'triangle': '△', 'perp': '⊥', 'parallel': '∥', 'circ': '°', 'degree': '°',
                'Rightarrow': '⇒', 'rightarrow': '→', 'to': '→', 'therefore': '∴', 'because': '∵', 'left': '', 'right': '', 'quad': ' ', 'qquad': ' ',
                'lbrace': '{', 'rbrace': '}', 'mid': '|', 'ldots': '…', 'cdots': '…', 'Delta': 'Δ', 'sin': 'sin', 'cos': 'cos', 'tan': 'tan', 'log': 'log', 'ln': 'ln', 'lg': 'lg'}
-_SIMPLE = re.compile(r'\d+(?:\.\d+)?|[A-Za-zπ]|√\d+')      # 一个数、一个字母、√数：不用加括号
+_SIMPLE = re.compile(r'\d+(?:\.\d+)?|[A-Za-zα-ω]|√\d+')      # 一个数、一个字母、√数：不用加括号
+_TOP = re.compile(r'\d+(?:\.\d+)?(?:[A-Za-zα-ω]|√\d+)|' + _SIMPLE.pattern)      # 在分子上，3π、2√3 也不用
+_GREEK = re.compile(r'\\(pi|alpha|beta|gamma|theta|lambda|mu|omega|phi|varphi)(?![A-Za-z])')
 _SUP = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
 
 
@@ -123,8 +125,9 @@ def plain_math(s):
 
     def frac(m):
         a, b = m.group(1).strip(), m.group(2).strip()
-        sign = '-' if a.startswith('-') and _SIMPLE.fullmatch(a[1:]) else ''
-        text = sign + wrap(a[len(sign):]) + '/' + wrap(b)
+        sign = '-' if a.startswith('-') and _TOP.fullmatch(a[1:]) else ''
+        top = a[len(sign):].strip()
+        text = sign + (top if _TOP.fullmatch(top) else wrap(top)) + '/' + wrap(b)
         before, after = m.string[:m.start()].rstrip('{')[-1:], m.string[m.end():][:1]
         if before.isdigit():                     # 带分数：-1\\frac{1}{2} 是"负一又二分之一"，不能连成 -11/2
             text = ' ' + text
@@ -134,6 +137,7 @@ def plain_math(s):
             text = '(%s)' % text                 # \\frac{1}{2}x -> (1/2)x
         return text
     s = re.sub(r'\\(?:text|mathrm|mathbf|mathbb|operatorname)\{([^{}]*)\}', r'\1', s)
+    s = _GREEK.sub(lambda m: _MATH_WORDS[m.group(1)], re.sub(r'\\(?:left|right)(?![A-Za-z])', '', s))      # 先把 π 这些和 left、right 收拾掉，后面判断要不要加括号才准
     for _ in range(8):                           # 从最里面一层开始往外
         t = re.sub(r'\\sqrt\{([^{}]*)\}', lambda m: '√' + (m.group(1).strip() if re.fullmatch(r'\d+|[A-Za-zπ]', m.group(1).strip()) else '(%s)' % m.group(1).strip()), s)
         t = re.sub(r'\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}', frac, t)
@@ -291,6 +295,61 @@ def _ai2k12(e):
     return r
 
 
+def _v3(e):
+    """3.0 起的记录：四个网站、各种题都是一个样子"""
+    q = e.get('q') if isinstance(e.get('q'), dict) else {}
+    kind, rows = q.get('kind'), [r for r in e.get('rows') or [] if isinstance(r, dict)]
+    ai, final = _num(e.get('aiScore')), _num(e.get('finalScore'))
+    items, lines, pts = [], [], []
+    one = lambda t: (lambda a: a[0] + ('……' if len(a) > 1 else ''))([x for x in plain_math(str(t or '')).strip().split('\n') if x.strip()] or [''])      # noqa: E731
+    for i, r in enumerate(rows, 1):
+        got, full = _num(r.get('got')), _num(r.get('full'))
+        name = r.get('part') or ('第 %d 点' % i if kind != 'levels' else '')
+        pts.append({'n': name, 'what': '' if kind in ('levels', 'blanks') else one(r.get('what')), 'read': plain_math(str(r.get('read') or '').strip()), 'got': got, 'full': full,
+                    'why': plain_math(str(r.get('why') or '').strip()), 'blank': kind == 'blanks'})
+        if kind == 'levels':
+            lines.append('%s：%s' % (name, r.get('why') or ''))
+            continue
+        if kind == 'blanks':
+            read = (r.get('read') or '').strip()
+            read = plain_math(read)
+            items.append({'name': name, 'text': (read if len(read) <= 14 else read[:13] + '…') or '空', 'ok': None if got is None else got > 0})
+            lines.append('%s　写的是：%s　%s%s' % (name, read or '（空）', '？' if got is None else _mark(got > 0), '　' + r['why'] if r.get('why') else ''))
+        else:
+            items.append({'name': name, 'text': '%s / %s 分' % ('？' if got is None else _fmt(got), _fmt(full or 0)), 'ok': None if got is None or full is None or 0 < got < full else got >= full})
+            lines.append('%s（%s）%s / %s 分%s%s' % (name, r.get('what') or '', '？' if got is None else _fmt(got), _fmt(full or 0), '　写的是：' + r['read'] if r.get('read') else '',
+                                                 '\n　' + r['why'] if r.get('why') else ''))
+    es = e.get('essay') if isinstance(e.get('essay'), dict) else {}
+    if kind == 'levels' and e.get('level'):
+        items.append({'name': '档次', 'text': str(e['level']), 'ok': None})
+        if _num(e.get('base')) is not None:
+            items.append({'name': '基准分', 'text': '%s 分' % _fmt(e['base']), 'ok': None})
+        for a in e.get('adjust') or []:
+            p = _num(a.get('points')) or 0
+            items.append({'name': a.get('item') or '', 'text': ('+%s 分' if p > 0 else '−%s 分') % _fmt(abs(p)), 'ok': p > 0})
+            pts.append({'n': a.get('item') or '', 'why': str(a.get('note') or ''), 'add': p})
+    words = []
+    if es.get('words') is not None:
+        words.append('写到约 %s 字（按%s）' % (_fmt(es['words']), '格子数' if es.get('words_by') == '格子' else ' AI 抄写'))
+    words += [t for t in ('文体：' + es['genre'] if es.get('genre') else '', '字迹：' + es['handwriting'] if es.get('handwriting') else '', '涂改：' + es['erasures'] if es.get('erasures') else '',
+                          '没写完' if es.get('finished') is False else '') if t]
+    score = '' if ai is None else 'AI %s 分' % _fmt(ai) + ('　→　实际提交 %s 分' % _fmt(final) if final is not None else '')
+    rc = e.get('recheck') if isinstance(e.get('recheck'), dict) else None
+    if rc:
+        score += '\n回评改过：%s → %s 分' % (_fmt(rc.get('from')), _fmt(rc.get('to')))
+    adjust = '\n'.join('%s %s%s：%s' % (a.get('item'), '+' if (_num(a.get('points')) or 0) > 0 else '−', _fmt(abs(_num(a.get('points')) or 0)), a.get('note') or '') for a in e.get('adjust') or [])
+    sections = [
+        ('AI 评分', score), ('AI 评语', plain_math((e.get('comment') or '').strip())), ('需要留意', '\n'.join([e['review']] if e.get('review') else [])),
+        ('逐项给分' if kind != 'levels' else '各方面', plain_math('\n'.join(lines))), ('加减分', adjust), ('字数与书写', '　'.join(words) if es.get('words') is None else '\n'.join(x for x in (words[0], '　'.join(words[1:])) if x)), ('错别字', '、'.join(es.get('typos') or [])),
+        ('说明', '\n'.join(list(e.get('flags') or []) + ([e['note']] if e.get('note') else []))),
+        ('运行信息', ' · '.join(x for x in ('模式 ' + e['mode'] if e.get('mode') else '', e.get('time') or '', ('模型 %s，用时 %d 秒' % (e['model'], round((e.get('ms') or 0) / 1000))) if e.get('model') else '') if x)),
+        ('AI 抄下来的作答（看它有没有读错）', plain_math((e.get('text') or '').strip())),
+    ]
+    title = '《%s》' % es['title'] if es.get('title') else q.get('label') or ''
+    res = _result((e.get('comment') or '').strip() or '　'.join('%s %s' % (x['name'], x['text']) for x in items), sections, title, items, e.get('review') or '')
+    return dict(res, pts=pts, level=' · '.join(x for x in (str(e['level']), '基准 %s 分' % _fmt(e['base']) if _num(e.get('base')) is not None else '') if x) if kind == 'levels' and e.get('level') else '')
+
+
 _PARSERS = {'xinjiaoyu': _xinjiaoyu, 'zhixue': _zhixue, 'haoyuejuan': _haoyuejuan, 'ai2k12': _ai2k12}
 
 
@@ -410,22 +469,27 @@ class LogStore:
         full_default = PLATFORM_BY_KEY[key].get('full_default')
         out = []
         for i, e in enumerate(rows, 1):
+            new = e.get('v') == 3
             try:
-                r = parse(e)
+                r = _v3(e) if new else parse(e)
             except Exception:   # 这一条的格式不对：只影响它自己
                 r = _result('', [('', '这一条记录的格式不对，读不出来')])
-            seq = _seq(e, i)
+            seq = e['n'] if new and isinstance(e.get('n'), int) else _seq(e, i)
             images = _images(e, folder_dir)
-            code = str(e.get('secret') or e.get('imageId') or e.get('id') or '—')
+            code = str(e.get('code') or e.get('secret') or e.get('imageId') or e.get('paper') or e.get('id') or '—')
+            q = e.get('q') if new and isinstance(e.get('q'), dict) else {}
+            old_title = '作文' if key == 'haoyuejuan' else r['title'] or '没有题号的'
+            group, name = (e.get('qid') or '', '%s%s' % (q.get('exam') + ' · ' if q.get('exam') else '', q.get('label') or '')) if new else ('old:' + old_title, old_title + '（3.0 以前批的）')
             t = e.get('time') or ''
             out.append({
                 'key': key, 'id': e.get('id'), 'seq': seq, 'code': code,
+                'group': group, 'group_name': name, 'progress': e.get('progress') or '',
                 'label': ('密号 ' + code) if key == 'haoyuejuan' else '第 %s 份' % seq,
                 'title': r['title'], 'time': t, 'mode': e.get('mode') or '',
                 'ai': _num(e.get('aiScore')), 'final': _num(e.get('finalScore')), 'full': _num(e.get('full')) or full_default,
                 'recheck': rechecks.get(e.get('id')), 'images': images,
                 'meta': ' · '.join(x for x in (t[:16], ('%d 张原卷图' % len(images)) if images else '没有原卷图', '第 %s %s' % (seq, PLATFORM_BY_KEY[key]['unit'])) if x),
-                'items': r['items'], 'sections': r['sections'], 'flag': r['flag'],
+                'items': r['items'], 'sections': r['sections'], 'flag': r['flag'], 'pts': r.get('pts') or [], 'level': r.get('level') or '',
                 'summary': ' '.join((r['summary'] or '').split()), 'detail': r['detail'].strip(),
             })
         out.reverse()

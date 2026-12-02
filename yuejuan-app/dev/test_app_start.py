@@ -90,7 +90,8 @@ def test_clean_unpack():
         d = os.path.join(tmp, name)
         os.makedirs(os.path.join(d, 'assets'))
         if ours:
-            for f in ('ai_grader.js', 'build_info.json'):
+            for f in (os.path.join('panel', 'core.js') if name != '_MEI200' else 'ai_grader.js', 'build_info.json'):      # 200 是 3.0 以前的版本留下的
+                os.makedirs(os.path.dirname(os.path.join(d, 'assets', f)), exist_ok=True)
                 open(os.path.join(d, 'assets', f), 'w').close()
         open(os.path.join(d, 'x.bin'), 'w').close()
         if old:

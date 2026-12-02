@@ -1,31 +1,25 @@
 # -*- coding: utf-8 -*-
-r"""设置和用户数据的单元测试：API Key 加密、老设置的换代、接口地址、阅卷记录放哪、转发程序单独运行时不往源码文件夹里写东西。
-不碰界面，设置和记录都在临时文件夹里。用法：python -X utf8 dev\test_settings.py [--quick]      --quick：不跑最后一组
-（最后一组要 8765、8766、8767、8769 端口空着：软件开着就跳过，最后会写明）"""
+r"""设置和用户数据的单元测试：API Key 加密、老设置的换代、接口地址、阅卷记录放哪、请求真的发到设置里填的接口。
+不碰界面，设置和记录都在临时文件夹里。用法：python -X utf8 dev\test_settings.py"""
+import io
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import time
-import types
-import urllib.request
 
 TMP = tempfile.mkdtemp(prefix='yj_settings_')
 os.environ['YJ_SETTINGS_DIR'] = os.path.join(TMP, 'settings')
 os.environ['YJ_NO_LOCAL'] = '1'
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _paths import APP_SRC, site_dir  # noqa: E402
+from _paths import APP_SRC  # noqa: E402
 sys.path.insert(0, APP_SRC)
 import aiconf  # noqa: E402
 import core  # noqa: E402
 
 KEY = 'sk-' + 'fake' * 8      # 假的
 bad = total = 0
-SKIPPED = []
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def check(name, cond, detail=''):
@@ -34,11 +28,6 @@ def check(name, cond, detail=''):
     if not cond:
         bad += 1
     print(('OK   ' if cond else 'FAIL ') + name + ('' if cond else '   [%s]' % (str(detail)[:500],)), flush=True)
-
-
-def port_free(port):
-    with socket.socket() as s:
-        return s.connect_ex(('127.0.0.1', port)) != 0
 
 
 def test_crypt():
@@ -136,15 +125,6 @@ def test_local():
         check('local.json 内容是 %s：当成没有，软件照常打开' % text, run().startswith("'' 'deepseek-v4.1-flash'"), run())
 
 
-def test_apply():
-    m = types.SimpleNamespace(API_BASE='', API_KEY='', MODEL_OVERRIDE='')
-    check('交给新教育：地址带到版本号那一层、Key、模型', aiconf.apply('xinjiaoyu', m, 'https://a.example.com', KEY, 'm') and (m.API_BASE, m.API_KEY, m.MODEL_OVERRIDE) == ('https://a.example.com/v1', KEY, 'm'))
-    check('地址清掉了：Key 也一起清掉（不会拿着 Key 去连别处）', aiconf.apply('xinjiaoyu', m, '', KEY, 'm') is False and (m.API_BASE, m.API_KEY) == ('', ''))
-    m = types.SimpleNamespace(MODELS={'a': ('', ''), 'b': ('', '')}, MODEL_OVERRIDE='')
-    check('交给别的网站：每个模型都用这一份，选的模型也在里面', aiconf.apply('zhixue', m, 'https://x.cn/api/v3', KEY, 'c') and m.MODELS == {k: ('https://x.cn/api/v3', KEY) for k in 'abc'} and m.MODEL_OVERRIDE == 'c', m.MODELS.keys())
-    check('Key 清掉了：全清空', aiconf.apply('zhixue', m, 'https://x.cn/api/v3', '', 'c') is False and set(m.MODELS.values()) == {('', '')})
-
-
 def test_data_dir():
     app, sdir = os.path.join(TMP, 'app'), core.SETTINGS_DIR
     os.makedirs(app, exist_ok=True)
@@ -177,17 +157,6 @@ def test_data_dir():
         core.APP_DIR, core.FROZEN = real
 
 
-def test_forget():
-    m = types.SimpleNamespace(_entries={'1': {}}, _samples={'a': 1}, _img_cache={'x': 1})
-    core._modules['zhixue'] = m
-    try:
-        core.forget('zhixue')
-        check('清理以后：转发程序内存里记着的也忘掉（不然会写回去）', m._entries == {} and m._samples == {} and m._img_cache == {})
-        core.forget('haoyuejuan')
-    finally:
-        core._modules.pop('zhixue')
-
-
 class Relay:
     """假的大模型接口：记下收到的请求，原样回一句话"""
 
@@ -214,112 +183,40 @@ class Relay:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
 
-def test_forward():
-    """四个转发程序真的把阅卷请求发给设置里填的接口：地址、Key、模型、内容都对，回复原样交回网页。地址的几种写法都试"""
-    import base64
-    import importlib
-    import io
-    import threading
-
+def test_request():
+    """真的把请求发到设置里填的接口：地址、Key、模型、内容都对。地址的几种写法都试"""
     from PIL import Image
+    import aicall
     buf = io.BytesIO()
     Image.new('RGB', (60, 40), 'white').save(buf, 'PNG')
-    img = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
     r = Relay()
-    for key, module, origin in (('xinjiaoyu', 'ai_grader_proxy', 'https://www.xinjiaoyu.com'), ('zhixue', 'zhixue_proxy', 'https://www.zhixue.com'),
-                                ('haoyuejuan', 'haoyuejuan_proxy', 'https://www.haoyuejuan.com'), ('ai2k12', 'ai2k12_proxy', 'https://qm.ai2k12.com')):
-        sys.path.insert(0, site_dir(key))
-        m = importlib.import_module(module)
-        m.print = lambda *a, **k: None
-        core.relocate(m, os.path.join(TMP, 'fwd', key))
-        with socket.socket() as so:
-            so.bind(('127.0.0.1', 0))
-            m.PORT = so.getsockname()[1]
-        srv = m.start()
-        threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
-        try:
-            for tail, path in (('', '/v1/chat/completions'), ('/v1', '/v1/chat/completions'), ('/api/v3', '/api/v3/chat/completions'), ('/compatible-mode/v1', '/compatible-mode/v1/chat/completions')):
-                s = aiconf.to_settings({}, aiconf.clean_base(r.base + tail)[0], KEY, 'my-vision-model')
-                aiconf.apply(key, m, *aiconf.from_settings(s), aiconf.model_from_settings(s))
-                r.got.clear()
-                ask = {'model': 'deepseek-v4.1-flash', 'temperature': 0, 'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': '照抄学生写的内容'}, {'type': 'image_url', 'image_url': {'url': img}}]}]}
-                req = urllib.request.Request('http://127.0.0.1:%d/v1/chat/completions' % m.PORT, data=json.dumps(ask).encode('utf-8'), headers={'Content-Type': 'application/json', 'Origin': origin})
-                with OPENER.open(req, timeout=10) as resp:
-                    st, back = resp.status, json.loads(resp.read().decode('utf-8'))
-                ok = len(r.got) == 1 and r.got[0][0] == path and r.got[0][1] == 'Bearer ' + KEY and r.got[0][2]['model'] == 'my-vision-model' and r.got[0][2]['temperature'] == 0
-                content = r.got[0][2]['messages'][0]['content'] if r.got else []
-                check('%s：接口地址写成 …%s，请求发到 %s，Key、模型、参数都对' % (key, tail or '（只有域名）', path), ok, [(g[0], g[2].get('model')) for g in r.got])
-                check('%s：题目和答题图都带上了，回复原样交回网页' % key, [c['type'] for c in content] == ['text', 'image_url'] and content[1]['image_url']['url'].startswith('data:image/')
-                      and st == 200 and back['choices'][0]['message']['content'] == '收到 my-vision-model', (st, back))
-            aiconf.apply(key, m, *aiconf.from_settings({}), '')      # 服务开着的时候把 Key 清掉
-            r.got.clear()
-            try:
-                OPENER.open(urllib.request.Request('http://127.0.0.1:%d/v1/chat/completions' % m.PORT, data=json.dumps(ask).encode('utf-8'), headers={'Content-Type': 'application/json'}), timeout=10)
-                code = 200
-            except urllib.error.HTTPError as e:
-                code = e.code
-            check('%s：服务开着时清掉 Key，马上就不再往外发' % key, code in (400, 401) and not r.got, (code, len(r.got)))
-        finally:
-            srv.shutdown()
-            srv.server_close()
+    for tail, path in (('', '/v1/chat/completions'), ('/v1', '/v1/chat/completions'), ('/api/v3', '/api/v3/chat/completions'), ('/compatible-mode/v1', '/compatible-mode/v1/chat/completions')):
+        s = aiconf.to_settings({}, aiconf.clean_base(r.base + tail)[0], KEY, 'my-vision-model')
+        conf = (*aiconf.from_settings(s), aiconf.model_from_settings(s))
+        r.got.clear()
+        got = aicall.ask(conf, [aicall.text('照抄学生写的内容'), aicall.image(aicall.to_url(buf.getvalue()))], lambda t: t)
+        ok = len(r.got) == 1 and r.got[0][0] == path and r.got[0][1] == 'Bearer ' + KEY and r.got[0][2]['model'] == 'my-vision-model' and r.got[0][2]['temperature'] == 0
+        check('接口地址写成 …%s，请求发到 %s，Key、模型、参数都对' % (tail or '（只有域名）', path), ok, [(g[0], g[2].get('model')) for g in r.got])
+        m = r.got[0][2]['messages'] if r.got else []
+        check('…题目和答题图都带上，只有 user 消息（有的中转站会把 system 丢掉）', [x['role'] for x in m] == ['user'] and [c['type'] for c in m[0]['content']] == ['text', 'image_url'] and m[0]['content'][1]['image_url']['url'].startswith('data:image/'))
+        check('…回复读得出来', got == '收到 my-vision-model', got)
+    r.got.clear()
+    s = aiconf.to_settings({}, '', '')
+    try:
+        aicall.ask((*aiconf.from_settings(s), aiconf.model_from_settings(s)), 'x', lambda t: t)
+        err = ''
+    except aicall.AIError as e:
+        err = e.text
+    check('Key 清掉了：马上就不再往外发', '还没有填' in err and not r.got, err)
     r.srv.shutdown()
-
-
-def test_run_alone():
-    """四个转发程序单独运行：设置、记录都和软件用同一份，源码文件夹里一个文件都不多"""
-    sites = (('xinjiaoyu', 'ai_grader_proxy.py', 8765, '新教育', 'ai_grader_log.jsonl'), ('zhixue', 'zhixue_proxy.py', 8766, '智学网', 'zhixue_log.jsonl'),
-             ('haoyuejuan', 'haoyuejuan_proxy.py', 8767, '阅小二', 'haoyuejuan_log.jsonl'), ('ai2k12', 'ai2k12_proxy.py', 8769, '只有实验', 'ai2k12_log.jsonl'))
-    sdir = os.path.join(TMP, 'alone')
-    os.makedirs(sdir)
-    for folder, script, port, name, jl in sites:
-        if not port_free(port):
-            SKIPPED.append('端口 %d 被占着：「%s 的转发程序单独运行」没测' % (port, name))
-            continue
-        for filled in (False, True):
-            s = aiconf.to_settings({}, 'http://127.0.0.1:9', KEY) if filled else {}
-            with open(os.path.join(sdir, 'settings.json'), 'w', encoding='utf-8') as f:
-                json.dump(s, f)
-            src = site_dir(folder)
-            before = sorted(os.listdir(src))
-            p = subprocess.Popen([sys.executable, '-X', 'utf8', os.path.join(src, script)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 env=dict(os.environ, YJ_SETTINGS_DIR=sdir, PYTHONDONTWRITEBYTECODE='1'), creationflags=0x08000000)
-            out, reply, panel = '', None, b''
-            try:
-                end = time.time() + 20
-                while port_free(port) and time.time() < end and p.poll() is None:
-                    time.sleep(0.1)
-                body = json.dumps({'id': 'x1', 'time': '2026-10-01 08:00:00', 'aiScore': 1, 'finalScore': 1, 'block': '12~14'}).encode()
-                OPENER.open(urllib.request.Request('http://127.0.0.1:%d/log' % port, data=body, headers={'Content-Type': 'application/json'}), timeout=5).read()
-                try:
-                    panel = OPENER.open('http://127.0.0.1:%d/grader.js' % port, timeout=5).read()
-                except urllib.error.HTTPError as e:
-                    panel = e.read()
-                try:
-                    OPENER.open(urllib.request.Request('http://127.0.0.1:%d/v1/chat/completions' % port, data=b'{"model": "deepseek-v4.1-flash", "messages": []}', headers={'Content-Type': 'application/json'}), timeout=10)
-                except urllib.error.HTTPError as e:
-                    reply = e.code, json.loads(e.read().decode('utf-8'))['error']['message']
-            finally:
-                p.terminate()
-                out = p.communicate(timeout=10)[0].decode('utf-8', 'replace')
-            what = '%s 单独运行（%s）' % (name, '设置里填好了' if filled else '没填 Key')
-            check('%s：面板脚本照样从源码里取' % what, len(panel) > 30000, panel[:80])
-            check('%s：记录写进软件的阅卷记录文件夹' % what, os.path.exists(os.path.join(sdir, '阅卷记录', name, jl)), out[-300:])
-            check('%s：源码文件夹里一个文件都没多' % what, sorted(os.listdir(src)) == before, set(os.listdir(src)) - set(before))
-            if filled:
-                check('%s：用的是设置里的地址（连不上的测试地址）' % what, reply and reply[0] == 502 and '连不上' in reply[1], reply)
-            else:
-                check('%s：不去连任何接口，回“还没有 API Key”，窗口里也写着' % what, reply and reply[0] == 401 and '还没有 API Key' in reply[1] and '还没有 API Key' in out, (reply, out[-300:]))
-            check('%s：输出里没有 Key' % what, KEY not in out)
 
 
 def main():
     try:
-        for f in (test_crypt, test_settings, test_migrate, test_local, test_apply, test_data_dir, test_forget, test_forward) + (() if '--quick' in sys.argv else (test_run_alone,)):
+        for f in (test_crypt, test_settings, test_migrate, test_local, test_data_dir, test_request):
             f()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
-    for s in SKIPPED:
-        print('SKIP ' + s)
     print('共 %d 项，%s' % (total, '全部通过' if not bad else '失败 %d 项' % bad))
     return 1 if bad else 0
 

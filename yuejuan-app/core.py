@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 r"""
-AI 阅卷助手的"核心"：除了界面以外的所有事情都在这里——设置的读写、四个转发程序的启动 / 停止、端口被旧程序占着时的替换、
+AI 阅卷助手的"核心"：除了界面以外的所有事情都在这里——设置的读写、四个网站的服务的启动 / 停止、端口被旧程序占着时的替换、
 浏览器扩展的检测、AI 接口（Key、模型、测试）、阅卷日志的读取（已读、回评）、诊断信息、运行记录。
+「改卷」页的后台（题目、给分表、规则）在 desk.py。
 
 界面（ui\ 里的网页）不直接碰这些：webapi.py 把这里的方法包成本机的 HTTP 接口，网页用 fetch 调；
 窗口（app.py，WebView2）只负责把网页显示出来，外加"选文件夹 / 另存为"这类系统对话框（通过 Core.dialogs 交进来）。
 所以这个模块可以单独测，不用开窗口。
 """
 import collections
-import importlib
 import json
 import os
 import re
@@ -23,17 +23,22 @@ from urllib import request as urlrequest
 
 import aiconf
 import cleanup
+import desk as deskmod
 import diag
 import extcheck
 import hub as hubmod
 import logstore
+import questions
+import sites
+import siteserver
 
 APP_TITLE = 'AI 阅卷助手'
-VERSION = '2.1'   # 和 build.py 里的 VERSION 一起改
+VERSION = '3.0'   # 和 build.py 里的 VERSION 一起改
 FROZEN = getattr(sys, 'frozen', False)
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 ASSET_DIR = os.path.join(sys._MEIPASS, 'assets') if FROZEN else APP_DIR
 UI_DIR = os.path.join(ASSET_DIR, 'ui')
+PANEL_DIR = os.path.join(ASSET_DIR if FROZEN else os.path.dirname(APP_DIR), 'panel')   # 阅卷网页上的面板
 SETTINGS_DIR = os.environ.get('YJ_SETTINGS_DIR') or os.path.join(os.environ.get('LOCALAPPDATA') or tempfile.gettempdir(), 'AI阅卷助手')
 SETTINGS_FILE = os.path.join(SETTINGS_DIR, 'settings.json')
 SOURCE_EXT_DIR = os.path.join(os.path.dirname(APP_DIR), 'yuejuan-ext')   # 开发时的扩展源码文件夹（打包后用不到）
@@ -51,30 +56,9 @@ def _build_info():
 
 BUILD_INFO = _build_info()
 
-if not FROZEN:  # 直接用 python 跑源码时，从隔壁四个文件夹里找转发程序
-    for _sub in ('xinjiaoyu', 'zhixue', 'haoyuejuan', 'ai2k12'):
-        sys.path.insert(0, os.path.join(os.path.dirname(APP_DIR), _sub))
-
-# avatar：小方块里的字、底色、字色；domain：设置里选网站时显示的网址
-PLATFORMS = [
-    {'key': 'xinjiaoyu', 'name': '新教育', 'module': 'ai_grader_proxy', 'js': 'ai_grader.js', 'port': 8765,
-     'unit': '份', 'domain': 'xinjiaoyu.cn', 'avatar': ('新', '#E6F4EA', '#1E8E3E')},
-    {'key': 'zhixue', 'name': '智学网', 'module': 'zhixue_proxy', 'js': 'zhixue_grader.js', 'port': 8766,
-     'unit': '份', 'domain': 'zhixue.com', 'avatar': ('智', '#E8F0FE', '#1A5FD8')},
-    {'key': 'haoyuejuan', 'name': '阅小二', 'module': 'haoyuejuan_proxy', 'js': 'haoyuejuan_grader.js', 'port': 8767,
-     'unit': '篇', 'domain': 'haoyuejuan.com', 'avatar': ('阅', '#FDF1E3', '#C25E0A')},
-    {'key': 'ai2k12', 'name': '只有实验', 'module': 'ai2k12_proxy', 'js': 'ai2k12_grader.js', 'port': 8769,
-     'unit': '份', 'domain': 'ai2k12.com', 'avatar': ('实', '#F1E9FB', '#7A3FC0')},
-]
-PLATFORM_BY_KEY = {p['key']: p for p in PLATFORMS}
-
-
-def resolve_site(v):
-    """网站名（新教育 / 智学网 / 阅小二 / 只有实验）或 key（xinjiaoyu / zhixue / haoyuejuan / ai2k12）-> key；认不出就是 None"""
-    for p in PLATFORMS:
-        if v in (p['key'], p['name']):
-            return p['key']
-    return None
+PLATFORMS = sites.SITES
+PLATFORM_BY_KEY = sites.BY_KEY
+resolve_site = sites.resolve
 
 
 # ======================= 设置的读写 =======================
@@ -115,7 +99,7 @@ def update_settings(change):
         return save_settings(change(s) or s)
 
 
-# ======================= 运行记录：各转发程序的输出都收到这里 =======================
+# ======================= 运行记录：各网站的服务的输出都收到这里 =======================
 RUN_LOG_MAX = 5 * 1024 * 1024
 _run_log = {'path': None}
 _run_log_lock = threading.Lock()
@@ -182,13 +166,6 @@ def say(msg):
     emit('程序', time.strftime('%H:%M:%S') + ' ' + msg)
 
 
-def make_print(tag):
-    """替换某个转发程序模块里的 print：它打印的每一行都进运行记录，前面标上是哪个网站"""
-    def _print(*args, sep=' ', end='\n', file=None, flush=False):
-        emit(tag, sep.join(str(a) for a in args))
-    return _print
-
-
 class Stream:
     """接管 sys.stdout / sys.stderr：exe 没有黑窗口，它们本来是 None；没接住的异常也会写到运行记录里"""
 
@@ -210,8 +187,7 @@ class Stream:
         return False
 
 
-# ======================= 转发程序：载入、启动、停止 =======================
-_modules = {}
+# ======================= 网站的服务：启动、停止 =======================
 _local = urlrequest.build_opener(urlrequest.ProxyHandler({}))  # 访问本机不走系统代理
 
 
@@ -269,62 +245,22 @@ def stop_process(pid):
 REPLACEABLE_PROCESSES = ('python.exe', 'pythonw.exe', 'py.exe')
 
 
-def relocate(m, folder):
-    """转发程序模块里的文件路径（HERE、LOG_CSV、IMAGE_DIR……都是 HERE 开头的）挪到 folder；面板脚本还在原来的地方"""
-    js, old = m.JS_FILE, m.HERE
-    os.makedirs(folder, exist_ok=True)
-    for k, v in list(vars(m).items()):
-        if k.isupper() and isinstance(v, str) and (v == old or v.startswith(old + os.sep)):
-            setattr(m, k, folder + v[len(old):])
-    m.JS_FILE = js
-
-
-def load_platform(p, data_root):
-    """载入某个网站的转发程序模块，把它的输出接到运行记录、文件路径挪到 阅卷记录\\<网站名>"""
-    m = _modules.get(p['key'])
-    if m:
-        return m
-    m = importlib.import_module(p['module'])
-    m.print = make_print(p['name'])
-    if FROZEN:
-        m.JS_FILE = os.path.join(ASSET_DIR, p['js'])  # 面板脚本从程序里带的那份读
-    relocate(m, os.path.join(data_root, p['name']))
-    _modules[p['key']] = m
-    return m
-
-
-def run_alone(key, m):
-    """转发程序单独运行（开发调试）时由它的 main() 调：接口地址、Key、模型、记录的存放位置都和软件用同一份。返回能不能阅卷"""
-    s = load_settings()
-    relocate(m, os.path.join(pick_data_root(s.get('data_dir')), PLATFORM_BY_KEY[key]['name']))
-    return aiconf.apply(key, m, *aiconf.from_settings(s), aiconf.model_from_settings(s))
-
-
-def forget(key):
-    """阅卷记录清理过了：已经载入的转发程序把内存里记着的也忘掉，不然它下次写文件时会把删掉的又写回去"""
-    m = _modules.get(key)
-    for name in ('_entries', '_samples', '_papers', '_img_cache', '_cmd'):
-        d = getattr(m, name, None)
-        if isinstance(d, dict):
-            d.clear()
-
-
 class Runner:
-    """一个网站的转发程序。state：off / starting / on / busy（端口被别的程序占着）/
+    """一个网站的服务。state：off / starting / on / busy（端口被别的程序占着）/
     stale（端口被一个旧的转发程序占着：以前单独开的、没关干净的，它用它自己的 API Key、记录也不在本软件里，所以不拿来用，
     由用户确认后替换成本软件自带的）/ nokey（AI 接口还没填好：接口地址、API Key）/ error"""
 
-    def __init__(self, p):
-        self.p = p
+    def __init__(self, p, desk):
+        self.p, self.desk = p, desk
         self.server = None
+        self.service = None
         self.state = 'off'
         self.gen = 0   # 每次启动 / 停止加 1：后台查"端口被谁占着"的线程回来时，靠它知道这期间动没动过本软件的服务
 
     def count(self):
-        m = _modules.get(self.p['key'])
-        return len(getattr(m, '_entries', None) or {}) if m else 0
+        return self.desk.records(self.p['key']).count()
 
-    def start(self, data_root, on_state):
+    def start(self, on_state):
         self.gen += 1
         self.state = 'starting'
         on_state(self)
@@ -332,15 +268,17 @@ class Runner:
         def work():
             p = self.p
             try:
-                m = load_platform(p, data_root)
                 s = load_settings()
-                ready = aiconf.apply(p['key'], m, *aiconf.from_settings(s), aiconf.model_from_settings(s))   # 把设置里填的接口地址、Key、选的模型交给它
-                server = m.start() if ready else None
+                if aiconf.state_of(s) != 'ok':
+                    server = None
+                else:
+                    self.service = siteserver.SiteService(p, self.desk, lambda t: self.desk.log(p['name'], t), PANEL_DIR)
+                    server = self.service.start()
             except OSError as e:
                 if probe_proxy(p['port']) is not None:
                     # 不能悄悄拿它来用：它调 AI 用的是它自己带的 Key（不是「设置」里填的），记录也写在它自己的文件夹里、不会出现在「阅卷日志」
                     say('%s：端口 %d 被一个旧的转发程序占着（可能是以前单独开的）。它用的是它自己的 API Key，记录也不会出现在本软件里；'
-                        '在「服务」页点「替换并启动」，软件会关掉它、换成自带的服务' % (p['name'], p['port']))
+                        '在「改卷」页点「替换并启动」，软件会关掉它、换成自带的服务' % (p['name'], p['port']))
                     state = 'stale'
                 else:
                     say('%s 启动失败：端口 %d 被别的程序占用了（%s）' % (p['name'], p['port'], e))
@@ -470,11 +408,14 @@ class Core:
     def __init__(self, data_root, default_data_dir, site=None, ext_dir=None, hub=None, dialogs=None):
         self.data_root, self.default_data_dir = data_root, default_data_dir
         self.site = site if site in PLATFORM_BY_KEY else None
-        self.runners = [Runner(p) for p in PLATFORMS]
+        self.rev = 0
+        self.lock = threading.RLock()
+        self.desk = deskmod.Desk(data_root, lambda: deskmod.conf_of(load_settings), lambda tag, t: emit(tag or '程序', time.strftime('%H:%M:%S') + ' ' + t), self.changed)
+        self.desk.active = {k: v for k, v in (load_settings().get('active') or {}).items() if isinstance(v, str)} if isinstance(load_settings().get('active'), dict) else {}
+        self.desk.on_active = self.remember_active
+        self.runners = [Runner(p, self.desk) for p in PLATFORMS]
         self.runners_by_key = {r.p['key']: r for r in self.runners}
         self.dialogs = dialogs or NoDialogs()
-        self.lock = threading.RLock()
-        self.rev = 0
         self.ext_dir = ext_dir or extcheck.ensure_extension_dir(FROZEN, APP_DIR, ASSET_DIR, SOURCE_EXT_DIR, SETTINGS_DIR)
         self.ext_version = extcheck.read_version(extcheck.bundled_dir(FROZEN, ASSET_DIR, SOURCE_EXT_DIR))
         self.hub = hub or hubmod.Hub(APP_TITLE, VERSION)
@@ -518,7 +459,7 @@ class Core:
         base, key = aiconf.from_settings(s)
         return {
             'title': APP_TITLE, 'version': VERSION, 'built': BUILD_INFO.get('built') or '',
-            'platforms': [{'key': p['key'], 'name': p['name'], 'domain': p['domain'], 'unit': p['unit'], 'port': p['port'],
+            'platforms': [{'key': p['key'], 'name': p['name'], 'domain': p['domain'], 'unit': p['unit'], 'port': p['port'], 'step': p['step'],
                            'avatar': list(p['avatar']), 'recheck': bool(logstore.PLATFORM_BY_KEY[p['key']].get('recheck'))} for p in PLATFORMS],
             'data_root': self.data_root, 'default_data_dir': self.default_data_dir, 'data_dir_lost': self.data_dir_lost,
             'ext_dir': self.ext_dir or '', 'ext_version': self.ext_version,
@@ -544,11 +485,18 @@ class Core:
             'hub_error': ('软件和扩展之间的“报到”通道没能启动（端口 %d 被占用），现在只能靠读浏览器的设置文件来判断。' % self.hub.port) if self.hub.error else '',
             'ai': {'state': ai, 'text': AI_STATE_TEXT[ai], 'model': aiconf.model_from_settings(s)},
             'log': [list(x) for x in lines], 'log_seq': seq,
+            'panel': self._panel(r),
             'logs_sig': self._sig(site) if site else None,
         }
 
     def _sig(self, site):
         return self._sig_text(self.store.signature(site))
+
+    @staticmethod
+    def _panel(r):
+        """阅卷网页上的面板连上来没有：最近一分钟联系过就算连着；page 是它报来的题名和满分"""
+        sv = r.service if r and r.state == 'on' else None
+        return {'on': bool(sv and time.time() - sv.seen < 60), 'block': sv.page.get('block') or '', 'full': sv.page.get('full')} if sv else {'on': False, 'block': '', 'full': None}
 
     def _service(self, r):
         p = r.p
@@ -566,14 +514,14 @@ class Core:
     def _nav_status(self, r):
         """左下角的小状态：选中网站的服务现在怎么样"""
         if not r:
-            return {'kind': 'off', 'title': '还没选阅卷网站', 'sub': '去「设置」里选一个'}
+            return {'kind': 'off', 'title': '还没选阅卷网站', 'sub': '在「改卷」页选一个'}
         kind, sub = {'on': ('on', '运行中 · 已记录 %d %s' % (r.count(), r.p['unit'])),
                      'off': ('off', '服务未启动'), 'starting': ('wait', '正在启动…'), 'nokey': ('warn', '需要先填 AI 接口'),
                      'busy': ('bad', '端口被占用'), 'stale': ('warn', '被旧的转发程序占着'), 'error': ('bad', '启动出错了')}[r.state]
         return {'kind': kind, 'title': r.p['name'], 'sub': sub}
 
     def _checklist(self, r, ai):
-        """服务页「开始阅卷前」清单：四步，每一步的状态都是从软件当前的真实情况算出来的"""
+        """「改卷」页上面的「开始阅卷前」清单：四步，每一步的状态都是从软件当前的真实情况算出来的"""
         ext = self.ext_result or {}
         level = ext.get('level')
         rows = {}
@@ -608,7 +556,7 @@ class Core:
         name = r.p['name'] if r else '阅卷'
         titles = {'key': ('填好 AI 接口', '接口地址和 API Key：阅卷时要靠它来批改'),
                   'ext': ('安装浏览器扩展', '装好后，阅卷网页上会自动出现 AI 面板'),
-                  'run': ('启动服务', '点上面的「启动」；阅卷期间请保持本软件开着'),
+                  'run': ('启动', '点下面的「启动」；阅卷期间请保持本软件开着'),
                   'open': ('打开「%s」的阅卷网页' % name, '已经打开的按 F5 刷新，页面上会出现 AI 阅卷面板')}
         order = ('key', 'ext', 'run', 'open')
         first = next((k for k in order if rows[k][0] != 'done'), None)
@@ -670,7 +618,7 @@ class Core:
         elif r.state == 'stale':
             return self.replace_stale(key)
         else:
-            r.start(self.data_root, self.changed)
+            r.start(self.changed)
         return {'ok': True}
 
     def replace_stale(self, key, confirmed=False):
@@ -682,7 +630,7 @@ class Core:
         p = r.p
         if confirmed and probe_proxy(p['port']) is None:   # 问的这会儿它自己退出了：直接启动（端口要是被别的程序占了，启动时会照常提示）
             r.state = 'off'
-            r.start(self.data_root, self.changed)
+            r.start(self.changed)
             return {'ok': True}
         owner = port_owner(p['port'])
         if not owner:
@@ -713,7 +661,7 @@ class Core:
                 time.sleep(0.25)
             say('%s：%s旧的转发程序（%s，进程号 %d）' % (p['name'], '已关掉' if ok else '没能关掉', name, pid))
             r.state = 'off'
-            r.start(self.data_root, self.changed)
+            r.start(self.changed)
         threading.Thread(target=work, daemon=True).start()
         return {'ok': True}
 
@@ -749,7 +697,7 @@ class Core:
         names = self.running()
         if names and not confirmed:
             return {'ok': False, 'confirm': {'title': '要关闭软件吗？', 'ok': '关闭', 'cancel': '继续阅卷', 'danger': True, 'action': 'quit',
-                                             'message': '关闭这个窗口，%s的 AI 阅卷就停了。\n\n确定要关闭吗？' % '、'.join(names)}}
+                                             'message': '关闭这个窗口，%s的 AI 阅卷就停了。\n已经批好的都存着，下次打开接着批。' % '、'.join(names)}}
         self.shutdown()
         if self.quit_cb:
             threading.Thread(target=self.quit_cb, daemon=True).start()
@@ -757,13 +705,9 @@ class Core:
 
     # ---------- AI 接口 ----------
     def apply_ai(self):
-        """设置里的 AI 接口（API Key、模型）改了：交给已经载入的转发程序（服务开着也马上生效），
-        并让之前因为没填 key 停住的网站恢复成可以启动"""
-        s = load_settings()
-        base, key = aiconf.from_settings(s)
-        model = aiconf.model_from_settings(s)
-        for k, m in list(_modules.items()):
-            aiconf.apply(k, m, base, key, model)
+        """设置里的 AI 接口（API Key、模型）改了：服务每次批改都现读设置，马上就生效；
+        之前因为没填 key 停住的网站恢复成可以启动"""
+        base, key = aiconf.from_settings(load_settings())
         if base and key:
             for r in self.runners:
                 if r.state == 'nokey':
@@ -803,8 +747,7 @@ class Core:
         base, key, model = got
         if not key:   # 框里空着就说空着，不能拿已经保存的那把去测：测完说"通过，点保存就用它"，一保存就把 Key 清掉了
             return {'ok': False, 'level': 'warn', 'error': '先填好 API Key 再测试'}
-        mt = aiconf.GRADING_MAX_TOKENS.get(self.site, aiconf.GRADING_MAX_TOKENS_DEFAULT)   # 和选中网站阅卷时一样
-        res = aiconf.test_ai(base, key, model, max_tokens=mt)
+        res = aiconf.test_ai(base, key, model, max_tokens=aiconf.GRADING_MAX_TOKENS)
         return {'ok': True, 'base': base, 'key': key, 'model': model, **res}
 
     def ai_models(self, base, key, check_only=False):
@@ -890,7 +833,7 @@ class Core:
         with self.lock:
             busy = [r.p['name'] for r in todo if r.state in ('on', 'starting')]
             if busy:
-                return {'ok': False, 'error': '「%s」正在运行。先到「服务」页停止它，再来清理' % '」「'.join(busy)}
+                return {'ok': False, 'error': '「%s」正在运行。先到「改卷」页停止它，再来清理' % '」「'.join(busy)}
             if self._cleaning:
                 return {'ok': False, 'error': '正在清理，请稍等'}
             self._cleaning = True
@@ -908,7 +851,7 @@ class Core:
                 count, images, size = count + d['count'], images + d['images'], size + d['bytes']
                 failed += d['failed']
                 done.append(r.p['name'])
-                forget(key)
+                self.desk.forget_papers(key)
                 with self._rec_lock:
                     self._records.pop(key, None)
                 with self._viewed_lock:
@@ -926,6 +869,37 @@ class Core:
         self.changed()
         return {'ok': bool(done), 'count': count, 'images': images, 'size': human_size(size), 'failed': failed,
                 'error': '' if done else '没有清理成：' + '；'.join(failed)}
+
+    # ---------- 改卷 ----------
+    def desk_start(self, qid):
+        """「启动」：这个网站以后用这道题批，服务没开就开"""
+        q = self.desk.store.get(qid)
+        if not q or q['site'] != self.site:
+            return {'ok': False, 'error': '找不到这道题了'}
+        bad = questions.problems(q)
+        if bad:
+            return {'ok': False, 'error': '还不能开始：' + bad[0][1]}
+        ai = aiconf.state_of(load_settings())
+        if ai != 'ok':
+            return {'ok': False, 'goto': 'settings', 'focus': 'base' if ai == 'nobase' else 'key'}
+        self.desk.active[self.site] = qid
+        self.remember_active()
+        r = self.runners_by_key[self.site]
+        if r.state in ('on', 'starting'):
+            self.changed()
+            return {'ok': True}
+        return self.toggle(self.site)
+
+    def remember_active(self):
+        update_settings(lambda s: s.update(active=dict(self.desk.active)))
+
+    def open_site(self):
+        """打开选中的阅卷网站"""
+        try:
+            os.startfile(PLATFORM_BY_KEY[self.site]['url'])
+            return {'ok': True}
+        except (OSError, KeyError) as e:
+            return {'ok': False, 'error': '打不开浏览器：%s' % e}
 
     # ---------- 打开文件夹 / 文件 ----------
     def open_path(self, what):
@@ -1104,9 +1078,9 @@ class Core:
         for r in recs:
             rows.append({'id': r['id'], 'seq': r['seq'], 'code': r['code'], 'label': r['label'], 'title': r['title'], 'time': r['time'],
                          'ai': r['ai'], 'final': r['final'], 'full': r['full'], 'flag': r['flag'], 'images': len(r['images']),
-                         'unread': r['id'] not in viewed, 'recheck': r.get('recheck')})
+                         'unread': r['id'] not in viewed, 'recheck': r.get('recheck'), 'group': r.get('group') or '', 'group_name': r.get('group_name') or ''})
         return {'ok': True, 'site': site, 'name': p['name'], 'unit': p['unit'], 'records': rows, 'sig': self._sig_text(sig),
-                'recheck': self.store.supports_recheck(site),
+                'recheck': self.store.supports_recheck(site), 'active': self.desk.active.get(site) or '',
                 'stats': {'count': len(recs), 'min': min(scores) if scores else None, 'max': max(scores) if scores else None,
                           'queued': sum(1 for r in recs if r.get('recheck') and r['recheck']['state'] == 'queued')}}
 
@@ -1139,7 +1113,7 @@ class Core:
             size, ver = self._size_of(path)
             imgs.append({'i': i, 'w': size[0] if size else 1000, 'h': size[1] if size else 1400, 'v': ver, 'bad': size is None})
         return {'ok': True, 'record': {k: r[k] for k in ('id', 'seq', 'code', 'label', 'title', 'time', 'mode', 'ai', 'final', 'full',
-                                                           'meta', 'items', 'sections', 'flag', 'recheck')}, 'images': imgs}
+                                                           'meta', 'items', 'sections', 'flag', 'recheck', 'pts', 'level')}, 'images': imgs}
 
     def _size_of(self, path):
         """((宽, 高), 版本)：读不出来的图宽高是 None（不缓存：可能只是暂时被别的程序占着）。版本 = 修改时间 + 大小，图换了网页才会重新取"""
@@ -1355,7 +1329,8 @@ def clean_stale_unpack(min_age=3600):
         try:
             if not name.startswith('_MEI') or os.path.normcase(os.path.realpath(d)) == me:
                 continue
-            if not (os.path.isfile(os.path.join(d, 'assets', 'ai_grader.js')) and os.path.isfile(os.path.join(d, 'assets', 'build_info.json'))):
+            has = lambda *p: os.path.isfile(os.path.join(d, 'assets', *p))      # noqa: E731
+            if not ((has('panel', 'core.js') or has('ai_grader.js')) and has('build_info.json')):      # 后一个是 3.0 以前的版本留下的
                 continue   # 别的软件的，不碰
             if time.time() - os.path.getmtime(d) < min_age:
                 continue

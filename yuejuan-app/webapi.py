@@ -5,7 +5,8 @@ r"""
 安全：只听 127.0.0.1 的随机端口；接口和原卷图都要带软件这次启动时生成的口令（网页地址 # 后面带进去，别的网页拿不到）；
 Host 头不是 127.0.0.1/localhost 这个端口的一律拒绝（防 DNS rebinding）；静态文件只从 ui\ 里读，不许 .. 出去。
 
-接口：都是 POST /api/<名字>，body 是 JSON，回 JSON；原卷图是 GET /img?site=&id=&i=&t=口令。
+接口：都是 POST /api/<名字>，body 是 JSON，回 JSON；原卷图是 GET /img?site=&id=&i=&t=口令，题目和答案的图是 GET /qimg?id=&f=&w=&t=口令；
+老师放进来的文件是 POST /upload?site=&id=&slot=&name=，body 就是文件的内容。
 """
 import json
 import mimetypes
@@ -18,7 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import core
+import desk as deskmod
 
+MAX_FILE = 60 * 1024 * 1024
 TYPES = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
          '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2'}
 
@@ -67,6 +70,30 @@ def _routes(c):
         'logs/detail': lambda d: c.logs_detail(s(d, 'site'), s(d, 'id')),
         'logs/viewed': lambda d: c.mark_viewed(s(d, 'site'), [x for x in (d.get('ids') or []) if isinstance(x, str)]),
         'logs/recheck': lambda d: c.set_recheck(s(d, 'site'), s(d, 'id'), d.get('score')),
+        'desk/view': lambda d: c.desk.view(s(d, 'site'), s(d, 'id'), s(d, 'since')),
+        'desk/find': lambda d: c.desk.find(s(d, 'id')),
+        'desk/pick': lambda d: c.desk.pick(s(d, 'id'), d.get('idx') if isinstance(d.get('idx'), list) else []),
+        'desk/paste': lambda d: c.desk.paste_text(s(d, 'site'), s(d, 'id'), s(d, 'slot', 'question'), s(d, 'text')),
+        'desk/new': lambda d: c.desk.new_question(s(d, 'site')),
+        'desk/text': lambda d: c.desk.read_text(s(d, 'id')),
+        'desk/recrop': lambda d: c.desk.recrop(s(d, 'id'), d.get('k') if isinstance(d.get('k'), int) else -1, s(d, 'f'), d.get('rect')),
+        'desk/table': lambda d: c.desk.table(s(d, 'id'), s(d, 'kind'), d.get('blank') is True),
+        'desk/drop_answer': lambda d: c.desk.drop_answer(s(d, 'id')),
+        'desk/drop_page': lambda d: c.desk.drop_page(s(d, 'id'), s(d, 'f')),
+        'desk/patch': lambda d: c.desk.patch(s(d, 'id'), d.get('fields')),
+        'desk/remove': lambda d: c.desk.remove(s(d, 'id')),
+        'desk/stop': lambda d: c.desk.stop(s(d, 'id')),
+        'desk/ok': lambda d: c.desk.ok_error(s(d, 'id'), s(d, 'kind')),
+        'desk/note': lambda d: c.desk.note(s(d, 'id'), s(d, 'paper'), s(d, 'text')),
+        'desk/suggest': lambda d: c.desk.suggest(s(d, 'id'), d.get('papers') if isinstance(d.get('papers'), list) else []),
+        'desk/apply': lambda d: c.desk.apply(s(d, 'id'), d.get('items') if isinstance(d.get('items'), list) else []),
+        'desk/dismiss': lambda d: c.desk.dismiss(s(d, 'id')),
+        'desk/dismiss_all': lambda d: c.desk.dismiss_all(s(d, 'id'), d.get('papers') if isinstance(d.get('papers'), list) else []),
+        'desk/retry': lambda d: c.desk.retry(s(d, 'id'), d.get('skip') is True),
+        'desk/again': lambda d: c.desk.again(s(d, 'id')),
+        'desk/paper': lambda d: c.desk.paper(s(d, 'id'), s(d, 'paper')),
+        'desk/start': lambda d: c.desk_start(s(d, 'id')),
+        'desk/open_site': lambda d: c.open_site(),
         'log/clear': lambda d: (core.LOG.clear(), {'ok': True})[1],
         'client/error': lambda d: c.client_error(s(d, 'text')),
     }
@@ -124,7 +151,26 @@ class UIServer:
                     except OSError:
                         return self._json(404, {'error': 'no such image'})
                     ctype = mimetypes.guess_type(path)[0] or 'image/jpeg'
+                    try:
+                        w = int((q.get('w') or ['0'])[0])
+                        if 0 < w < 2000:
+                            data, ctype = deskmod.thumb(path, w), 'image/jpeg'
+                    except (OSError, ValueError):
+                        pass
                     return self._send(200, data, ctype, {'Cache-Control': 'private, max-age=3600'})
+                if u.path == '/qimg':
+                    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                    if q.get('t') != srv.token:
+                        return self._json(403, {'error': 'bad token'})
+                    path = srv.core.desk.store.path(q.get('id'), q.get('f'))
+                    if not path:
+                        return self._json(404, {'error': 'no such image'})
+                    try:
+                        w = int(q.get('w') or 0)
+                        data = deskmod.thumb(path, w) if 0 < w < 2000 else open(path, 'rb').read()
+                    except (OSError, ValueError):
+                        return self._json(404, {'error': 'no such image'})
+                    return self._send(200, data, 'image/jpeg', {'Cache-Control': 'private, max-age=86400'})
                 rel = u.path.lstrip('/') or 'index.html'
                 full = os.path.abspath(os.path.join(srv.ui_dir, *rel.split('/')))
                 if not (full == srv.ui_dir or full.startswith(srv.ui_dir + os.sep)) or not os.path.isfile(full):
@@ -140,6 +186,8 @@ class UIServer:
                 if not self._host_ok():
                     return self._json(403, {'error': 'bad host'})
                 u = urlparse(self.path)
+                if u.path == '/upload':
+                    return self._upload(u)
                 if not u.path.startswith('/api/'):
                     return self._json(404, {'error': 'not found'})
                 if self.headers.get('X-YJ-Token') != srv.token:
@@ -158,10 +206,27 @@ class UIServer:
                     out = fn(body)
                 except Exception:
                     core.emit('程序', '界面接口 %s 出错：\n%s' % (u.path, traceback.format_exc()))
-                    return self._json(500, {'ok': False, 'error': '软件内部出错了，详情见「服务」页的运行记录'})
+                    return self._json(500, {'ok': False, 'error': '软件内部出错了，详情见「改卷」页底下的运行记录'})
                 if u.path == '/api/boot':
                     srv.booted.set()
                 self._json(200, out if isinstance(out, dict) else {'ok': True, 'data': out})
+
+            def _upload(self, u):
+                """老师放进来的一个文件"""
+                n = int(self.headers.get('Content-Length') or 0)
+                if self.headers.get('X-YJ-Token') != srv.token:
+                    return self._json(403, {'error': 'bad token'})
+                if n > MAX_FILE:
+                    self.close_connection = True
+                    return self._json(200, {'ok': False, 'error': '这个文件太大了（超过 60 MB），截图粘贴进来就行'})
+                data = self.rfile.read(n) if n else b''
+                q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                try:
+                    out = srv.core.desk.upload(q.get('site', ''), q.get('id', ''), q.get('slot', 'question'), q.get('name', '图片.png'), data)
+                except Exception:
+                    core.emit('程序', '放文件进来出错：\n' + traceback.format_exc())
+                    return self._json(500, {'ok': False, 'error': '软件内部出错了，详情见「改卷」页底下的运行记录'})
+                self._json(200, out)
 
         self.httpd = _Server(('127.0.0.1', port), Handler)
         self.port = self.httpd.server_address[1]

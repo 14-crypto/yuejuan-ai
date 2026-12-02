@@ -24,6 +24,19 @@ export async function api(name, body = {}) {
 // v 是图的版本（修改时间 + 大小）：图换了地址就变，网页才会重新取
 export const imgUrl = (site, id, i, v) => `/img?site=${encodeURIComponent(site)}&id=${encodeURIComponent(id)}&i=${i}&v=${encodeURIComponent(v || '')}&t=${encodeURIComponent(TOKEN)}`;
 
+// 题目、答案的图；w 给了就是缩略图（多宽）
+export const qimgUrl = (id, f, w) => `/qimg?id=${encodeURIComponent(id)}&f=${encodeURIComponent(f)}${w ? '&w=' + w : ''}&t=${encodeURIComponent(TOKEN)}`;
+// 放一个文件进来
+export async function upload(site, id, slot, file) {
+  const q = new URLSearchParams({ site, id, slot, name: file.name || '图片.png' });
+  let r;
+  try { r = await fetch('/upload?' + q, { method: 'POST', headers: { 'X-YJ-Token': TOKEN, 'Content-Type': 'application/octet-stream' }, body: file }); } catch (e) { throw new Error('连不上软件，请关掉重新打开'); }
+  let d = null;
+  try { d = await r.json(); } catch (e) { /* 不是 JSON */ }
+  if (!r.ok) throw new Error((d && d.error) || 'HTTP ' + r.status);
+  return d || {};
+}
+
 // Segoe Fluent Icons 的码位（Windows 自带的图标字体）
 export const ICONS = {
   play: 'E768', stop: 'E71A', refresh: 'E72C', copy: 'E8C8', paste: 'E77F', cut: 'E8C6', folder: 'E8B7', folder_open: 'ED25', external: 'E8A7',
@@ -31,7 +44,7 @@ export const ICONS = {
   trash: 'E74D', left: 'E76B', right: 'E76C', down: 'E70D', up: 'E70E', doc: 'E8A5', list: 'E8FD', puzzle: 'EA86', gear: 'E713',
   globe: 'E774', pulse: 'E9D9', image: 'EB9F', zoom_in: 'E8A3', zoom_out: 'E71F', fit: 'E9A6', accept: 'E8FB', help: 'E897',
   download: 'E896', report: 'E9F9', back: 'E72B', forward: 'E72A', chev: 'E76C', sparkle: 'E945', loading: 'E895', sidebar: 'E8A0',
-  select_all: 'E8B3',
+  select_all: 'E8B3', add: 'E710', upload: 'E898', camera: 'E722', crop: 'E7A8', edit: 'E70F', bulb: 'EA80', more: 'E712',
 };
 export const icon = (name, cls = '') => {
   const i = document.createElement('i');
@@ -124,7 +137,7 @@ function modal(build) {
     const onKey = e => {
       if (stack[stack.length - 1] !== me) return;      // 上面还压着一个：键盘归上面那个
       if (e.key === 'Tab') {                           // Tab 只在对话框里转
-        const f = [...back.querySelectorAll('button, input')].filter(x => !x.disabled && x.offsetParent);
+        const f = [...back.querySelectorAll('button, input, textarea')].filter(x => !x.disabled && x.offsetParent);
         e.preventDefault();
         if (f.length) f[(f.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
         return;
@@ -167,7 +180,28 @@ export function informBox({ title, message, kind = 'info', ok = '知道了' }) {
 }
 export const openModal = modal;
 
+// ---------- 弹出的小菜单 ----------
+// anchor：从哪个按钮弹出来；kids：菜单里的东西（.pop-i）；side：'right' 就和按钮右边对齐
+let popEl = null;
+export function closePop() { if (popEl) { popEl.anchor.classList.remove('open'); popEl.box.remove(); popEl = null; } }
+export function pop(anchor, kids, side) {
+  if (popEl && popEl.anchor === anchor) return closePop();
+  closePop();
+  const box = el('div', { class: 'pop', style: { maxHeight: '60vh', overflow: 'auto' } }, ...kids);
+  document.body.append(box);
+  const a = anchor.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.left = Math.max(8, Math.min(side === 'right' ? a.right - b.width : a.left, innerWidth - b.width - 8)) + 'px';
+  box.style.top = (a.bottom + 8 + b.height > innerHeight ? Math.max(8, a.top - b.height - 8) : a.bottom + 8) + 'px';
+  anchor.classList.add('open');
+  popEl = { anchor, box };
+}
+document.addEventListener('mousedown', e => { if (popEl && !popEl.box.contains(e.target) && !popEl.anchor.contains(e.target)) closePop(); }, true);
+document.addEventListener('keydown', e => { if (popEl && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePop(); } }, true);
+window.addEventListener('resize', closePop);
+
 // ---------- 零碎 ----------
+// 考试的名字去掉学年、学期这些，地方小的时候用
+export const shortExam = t => (t || '').replace(/\d{4} ?[～~—–-]+ ?\d{4} ?(学年)?度?/g, '').replace(/第?[一二上下]学期/g, '').replace(/^[\s·,，]+/, '').slice(0, 14) || t;
 export const fmt = v => (v == null ? '—' : (Number.isInteger(v) ? String(v) : String(+(+v).toFixed(2))));
 export const isTyping = e => { const t = e.target; return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable); };
 
@@ -181,4 +215,15 @@ export function selectedText() {
   const rows = [...box.querySelectorAll('.l')].filter(l => range.intersectsNode(l));
   if (rows.length < 2) return String(sel).replace(/\n+/g, '  ');
   return rows.map(l => [...l.children].map(x => x.textContent).join('  ')).join('\n');
+}
+
+// 一个给分点：哪一问、要答什么、得了几分、为什么（日志页、「看一份」共用）。all：要答什么写全，不然只留两行
+export function ptRow(p, all) {
+  const unknown = p.got == null && p.full != null, cls = p.add != null ? (p.add > 0 ? 'ok' : 'bad') : unknown ? 'doubt' : p.full == null ? '' : p.got >= p.full ? 'ok' : p.got > 0 ? 'part' : p.blank ? 'bad' : 'zero';      // 没得分的给分点用灰色，写错的空才用红色（和网页上的面板一样）
+  const score = p.add != null ? [(p.add > 0 ? '+' : '−') + fmt(Math.abs(p.add))] : p.full == null ? null : [unknown ? '？' : fmt(p.got), el('small', { text: ' / ' + fmt(p.full) })];
+  return el('div', { class: 'pt ' + cls + (all ? ' all' : '') },
+    el('div', { class: 'pw' }, p.n ? el('b', { text: p.n }) : null, p.blank ? (p.read ? el('span', { class: 'pr', text: p.read }) : el('i', { text: '没写' })) : p.full == null ? null : p.what || null),
+    score ? el('div', { class: 'ps num' }, ...score) : null,
+    !p.blank && p.read ? el('div', { class: 'py', text: '写的是：' + p.read }) : null,
+    p.why ? el('div', { class: 'py', text: p.why }) : null);
 }

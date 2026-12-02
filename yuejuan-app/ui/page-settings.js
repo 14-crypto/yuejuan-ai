@@ -86,7 +86,7 @@ export function onState(st, ctx) {
   when(R.siteNote, st.site || '', () => {
     setClass(R.siteNote, 'note ' + (st.site ? 'ok' : 'warn'));
     R.siteNote.replaceChildren(...(st.site
-      ? [icon('check'), el('span', { text: '已选择「' + ctx.platform(st.site).name + '」。' }), el('a', { class: 'link', href: '#/service', draggable: 'false', text: '去「服务」页启动 ›' })]
+      ? [icon('check'), el('span', { text: '已选择「' + ctx.platform(st.site).name + '」。' }), el('a', { class: 'link', href: '#/grade', draggable: 'false', text: '去「改卷」页放题目 ›' })]
       : [icon('warn'), el('span', { text: '首次使用：请先点上面的一个，选好你要阅卷的网站' })]));
   });
   const ok = st.ai.state === 'ok';
@@ -308,7 +308,7 @@ async function cleanRecords() {
       if (!data) return;
       list.replaceChildren(...data.sites.map(d => {
         const p = ctx.platform(d.key), none = !d.total && !some(d);
-        const info = d.running ? '正在运行，先到「服务」页停止再清理' : none ? '没有记录'
+        const info = d.running ? '正在运行，先到「改卷」页停止再清理' : none ? '没有记录'
           : !some(d) ? '一共 ' + d.total + ' ' + p.unit + '，这个范围里没有' : (data.before ? '一共 ' + d.total + ' ' + p.unit + '，这个范围里 ' + d.count + ' ' + p.unit : d.count + ' ' + p.unit) + ' · ' + d.images + ' 张图 · ' + d.size;
         const on = picked.has(d.key) && some(d) && !d.running;
         return el('button', { class: 'ck-row' + (on ? ' on' : ''), type: 'button', role: 'checkbox', 'aria-checked': on ? 'true' : 'false', disabled: d.running || !some(d), data: { key: d.key },
